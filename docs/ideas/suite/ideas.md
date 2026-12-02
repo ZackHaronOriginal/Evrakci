@@ -9,7 +9,7 @@ This is an interpretation of the owner's own message and of a follow-up message,
 - Today Evrakçı is mostly about reading documents.
 - The owner wants it to be common ground for several tools: a suite that hosts several tools, of which document reading is one.
 - Tools mentioned or implied: document reading (existing), a print-template library, spreadsheet/data import, document editing, and export to spreadsheet or PDF.
-- The standalone Member Search / Bilgi Formu tool should become part of Evrakçı itself rather than a separate HTML file.
+- The standalone Member Search / Bilgi Formu tool is inspiration only: an example of the kind of work meant. Evrakçı does not have to copy it. (Corrected 2026-11-27 by the owner.)
 
 ## 2. Print-template library
 
@@ -99,4 +99,56 @@ Storage
 
 Scope
 13. OCR was dropped for the standalone tool as too much work. Evrakçı already reads documents, so does that existing capability replace the need for it?
-14. Is the Member Search tool ported feature-for-feature first, or rebuilt on the generalised template engine straight away?
+14. (Removed 2026-11-27: the member tool is inspiration only, not something to port.)
+
+## 9. More from the owner (2026-11-27, paraphrased)
+
+**Direction.**
+- Generalise: today Evrakçı is made for one job (scan a pile, split it, read values, export). It should become a
+  general tool for the chamber's document and photocopy work, for everything a chamber needs there.
+- It does not try to replace PDF editors. It handles specific, repeated office jobs that are done by hand today.
+- It is a manual-job replacer, so the groundwork must take future additions well and scale a lot. More QoL features
+  will keep coming.
+- It must not burn people's heads: the jobs should get easier, not more complicated.
+- Round one lesson the owner agreed with: focus on building the product, less on rules, audits and documents.
+
+**New ideas.**
+- **Check or fill a spreadsheet from real documents.** Scan the documents and give Evrakçı an Excel template. OCR puts
+  the values into the right cells, or checks the values already there against the documents and shows mismatches.
+- **Easy editing on the document itself,** in the spirit of the HTML tool: tick boxes, type into fields on the form.
+- **Data from several places into one document.** Download Excel data from TOBB, take other data from elsewhere, and
+  fill it into a document (Excel, Word, ending as PDF).
+- **Examples of manual work to replace:** checking a document by hand against the real documents; scanning a large
+  number of documents only to send them off one by one; collecting data from TOBB and other sources and typing it into
+  a document.
+
+**What "scalable" means (owner, 2026-11-27).** Features and usability for the people, not server load:
+- many more kinds of jobs to handle;
+- many different kinds of fields;
+- much bigger piles;
+- maybe a local network setup (several PCs in the office), to be thought through.
+
+**TOBB exports** come as PDF, Excel or similar formats. PDFs are already a data source today through templates (draw
+boxes, read values), so a TOBB PDF can go through the same reading.
+
+**Network: sharing and handing work on (owner, 2026-11-27).**
+- Easily share files between staff, look at each other's work, take over or edit someone's work, get their outputs.
+- Easily get a prepared file to the institution it is for. Today staff email it or carry it on a USB stick; that
+  hand-off should be much easier. **Sending itself is not Evrakçı's job** (owner, 2026-11-27): staff send. Evrakçı
+  makes the finished files easy to find, take and hand over.
+- Jobs carry tags or a state (finished, not finished and so on), so everyone sees where each job stands.
+
+**Architecture and stack (owner, 2026-11-27).**
+- Separate the UI and the backend completely. Changing the UI later should mean writing a connector and the new
+  design, and it just works.
+- The backend has to drive Python-side tools (Tesseract and others), but Python may hurt in the long run. Open to
+  moving to another stack (C#/.NET or something else) and to another UI framework later.
+- Before deciding: research with several agents on real architectures, field studies and research, what was tried,
+  what failed and what worked.
+
+**Adoption and the physical workflow (owner, 2026-11-27): "make or break".**
+- The manual side (scanning, getting paper into digital form, how the office's flow changes) and integration with how
+  the workplace already works are what decide whether the product gets used.
+- Resistance to digitalisation is real; most users, especially public officials, are not comfortable with technology.
+- Research this thoroughly, so Evrakçı can come with concrete advice for heads of offices: how to set up the work,
+  which changes to make, in what order.

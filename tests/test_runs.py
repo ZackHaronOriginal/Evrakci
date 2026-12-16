@@ -354,3 +354,21 @@ def test_kaldirildi_page_never_cuts():
     groups = groups_of(job, template)
     assert shape(groups) == [["0", "1", "2"]]
     assert groups[0].marks["a/2"] == GroupMark("kaldirildi", "x", False)
+
+
+def test_vote_empty_comparison_key_never_wins():
+    template = make_template(keys=(), extra=("No",))
+    template.add_equivalent("VERGİ NO:", "")
+    key = template.variables[0].key
+    pages = [{key: val("VERGİ NO:")}, {key: val("Vergi No:")}, {key: val("123")}]
+    v = vote(template, pages)[key]
+    assert v.value.value == "123" and not v.value.flagged
+    assert (v.support, v.of) == (1, 3)
+
+
+def test_vote_only_empty_key_readings_is_flagged_suggestion():
+    template = make_template(keys=(), extra=("No",))
+    template.add_equivalent("VERGİ NO:", "")
+    key = template.variables[0].key
+    v = vote(template, [{key: val("VERGİ NO:")}])[key]
+    assert v.value.flagged and v.value.suggestion == "VERGİ NO:" and v.support == 0

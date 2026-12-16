@@ -230,9 +230,13 @@ def _vote_variable(template: Template, values: list[VariableValue]) -> Vote | No
                 flagged.append(_best(read))
         elif value.value:
             of += 1
+            reading = SectionReading(
+                -1 if value.section is None else value.section, value.value, value.confidence)
             ck = compare_key(value.value, template.equivalents)
-            texts.setdefault(ck, []).append(SectionReading(
-                -1 if value.section is None else value.section, value.value, value.confidence))
+            if ck:
+                texts.setdefault(ck, []).append(reading)
+            else:  # nothing left to compare (only a label): like a flagged reading
+                flagged.append(reading)
     if not of:
         return None
 

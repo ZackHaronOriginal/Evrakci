@@ -232,10 +232,13 @@ class JobController(QObject):
 
     def store_page_values(self, values: dict, sources: dict) -> None:
         """Keep page readings (`Job.page_values`) made by a worker. Readings are not edits: no
-        undo step, the job is saved and the views refresh."""
+        undo step, the job is saved and the views refresh. A page given values without a source
+        (it could not be read) loses any older source, so the next read tries it again."""
         if self.frozen or not values:
             return
         self.job.page_values.update(values)
+        for pid in values.keys() - sources.keys():
+            self.job.page_value_sources.pop(pid, None)
         self.job.page_value_sources.update(sources)
         self._changed()
 

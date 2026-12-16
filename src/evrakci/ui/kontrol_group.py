@@ -28,7 +28,7 @@ from evrakci.pipeline.job import job_from_dict, job_to_dict, parse_page_id
 from evrakci.pipeline.ocr.engine import EngineUnavailable
 from evrakci.pipeline.plan import build_plan, summary_text
 from evrakci.pipeline.render import render_page
-from evrakci.pipeline.runs import read_pages
+from evrakci.pipeline.runs import failed_text, read_pages
 from evrakci.pipeline.templates.model import Template, template_revision
 from evrakci.ui import theme
 from evrakci.ui.controller import JobController
@@ -56,6 +56,7 @@ class GroupDialog(QDialog):
         self.task: Task | None = None
         self._stop = threading.Event()
         self._copy = None  # the job copy the worker reads into
+        self._failed: dict[str, str] = {}  # pages the last read could not read (page id -> why)
 
         self.setWindowTitle("Değere göre böl")
         self.setAccessibleName("Değere göre böl")
@@ -168,6 +169,7 @@ class GroupDialog(QDialog):
         self._copy = copy
         self._stop.clear()
         stop = self._stop
+        failed = self._failed = {}
 
         def page_image(pid: str):
             batch_id, index = parse_page_id(pid)
@@ -177,8 +179,9 @@ class GroupDialog(QDialog):
             reason = engine.available()  # the probe can be slow: here, not on the window thread
             if reason:
                 raise EngineUnavailable(reason)
-            read_pages(copy, template, page_ids, page_image, engine, progress=progress,
-                       should_stop=stop.is_set)
+            result = read_pages(copy, template, page_ids, page_image, engine,
+                                progress=progress, should_stop=stop.is_set)
+            failed.update(result.failed)
             return not stop.is_set()
 
         self.task = Task(run)
@@ -206,7 +209,9 @@ class GroupDialog(QDialog):
         source = (template.id, template_revision(template))
         read = [pid for pid in self._page_ids if copy.page_value_sources.get(pid) == source
                 and pid in copy.page_values]
-        self.controller.store_page_values({pid: copy.page_values[pid] for pid in read},
+        # Pages that failed are kept as unreadable, without a source: the next read retries them.
+        failed = [pid for pid in self._failed if pid in copy.page_values]
+        self.controller.store_page_values({pid: copy.page_values[pid] for pid in read + failed},
                                           {pid: source for pid in read})
 
     def _finished(self) -> None:
@@ -224,6 +229,9 @@ class GroupDialog(QDialog):
         plan = build_plan(job, template, self._page_ids, {b.id: b.file_name for b in job.batches})
         self.plan = plan
         self.summary.setText(summary_text(plan))
+        if self._failed:
+            self.error.setText(f"{failed_text(job, self._failed)}. Yeniden okutunca yalnızca "
+                               "bunlar yeniden denenir.")
         self._sync()
 
     def _stopped_text(self) -> None:

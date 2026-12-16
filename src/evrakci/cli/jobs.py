@@ -47,7 +47,7 @@ from evrakci.pipeline.plan import (
 )
 from evrakci.pipeline.render import render_page
 from evrakci.pipeline.review import needs_reading, store_reading
-from evrakci.pipeline.runs import read_pages
+from evrakci.pipeline.runs import failed_text, read_pages
 from evrakci.pipeline.select import (
     FARKLI_BY,
     FARKLI_REFERENCE,
@@ -680,17 +680,16 @@ def make_plan(args: argparse.Namespace, store: JobStore) -> int:
         return render_page(files[batch_id], index, job.rotations.get(pid, 0))
 
     total = len(page_ids)
+    failed: dict[str, str] = {}
     try:
         for base in range(0, total, PLAN_CHUNK):
             def progress(done: int, _of: int, base: int = base) -> None:
                 print(f"\rOkunuyor: {base + done}/{total} sayfa", end="", file=sys.stderr,
                       flush=True)
 
-            try:
-                read_pages(job, template, page_ids[base:base + PLAN_CHUNK], page_image, engine,
-                           progress=progress)
-            except (OSError, pdfium.PdfiumError) as error:
-                raise UserError(f"Sayfa okunamadı: {error}") from error
+            result = read_pages(job, template, page_ids[base:base + PLAN_CHUNK], page_image,
+                                engine, progress=progress)
+            failed.update(result.failed)
             store.save(job)
         print(file=sys.stderr)
     except KeyboardInterrupt:
@@ -703,6 +702,10 @@ def make_plan(args: argparse.Namespace, store: JobStore) -> int:
     plan = build_plan(job, template, page_ids, {b.id: b.file_name for b in job.batches})
     write_plan(plan, args.cikti)
     print(summary_text(plan))
+    if failed:  # stored as unreadable; running the command again tries them again
+        print(f"{failed_text(job, failed)} (komutu yeniden çalıştırınca yeniden denenir)")
+        for pid in sorted(failed, key=job.position_of):
+            print(f"  sayfa {job.position_of(pid)}: {failed[pid]}")
     print(f"Plan yazıldı: {args.cikti}")
     return 0
 

@@ -4,7 +4,7 @@ import os
 from fakes import make_pdf, text_page
 
 from evrakci.cli import jobs, main
-from evrakci.pipeline.ocr.engine import Reading
+from evrakci.pipeline.ocr.engine import EngineUnavailable, Reading
 
 
 def setup(tmp_path, capsys):
@@ -186,3 +186,25 @@ def test_sec_kesim(tmp_path, capsys, monkeypatch):
     assert run("is", "sec", job, "kesim", "--neden", "okunamadi") == 0
     assert "Eşleşen sayfa yok." in capsys.readouterr().out
     assert run("is", "sec", job, "kesim", "--neden", "yok") == 2
+
+
+def test_plan_olustur_a_bad_page_does_not_stop_the_run(tmp_path, capsys, monkeypatch):
+    run, last_line, tid = setup(tmp_path, capsys)
+    job = folder_job(tmp_path, run, last_line)
+
+    class Flaky(FakeEngine):
+        def read_region(self, image):
+            text = self.texts.pop(0)
+            if text == "HATA":
+                raise EngineUnavailable("Tesseract hata verdi")
+            return Reading(text, 0.95)
+
+    monkeypatch.setattr(jobs, "default_engine", lambda: Flaky(["AAAA", "HATA", "AAAA"]))
+    plan = tmp_path / "plan.json"
+    assert run("is", "plan-olustur", job, "--sablon", tid, "--cikti", str(plan)) == 0
+    out = capsys.readouterr().out
+    assert "1 sayfa okunamadı: sayfa 2" in out and "Tesseract hata verdi" in out
+    assert plan.exists()
+    monkeypatch.setattr(jobs, "default_engine", lambda: Flaky(["AAAA"]))  # only page 2 again
+    assert run("is", "plan-olustur", job, "--sablon", tid, "--cikti", str(plan)) == 0
+    assert "okunamadı" not in capsys.readouterr().out

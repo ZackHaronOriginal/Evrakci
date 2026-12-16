@@ -13,11 +13,12 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from statistics import mean
 
+import pypdfium2 as pdfium
 from PIL import Image
 
 from evrakci.pipeline.cuts import Document, compute_documents, cut_kinds
 from evrakci.pipeline.job import GroupMark, Job
-from evrakci.pipeline.ocr.engine import OcrEngine
+from evrakci.pipeline.ocr.engine import EngineUnavailable, OcrEngine
 from evrakci.pipeline.ocr.metrics import edit_ops
 from evrakci.pipeline.templates.model import Template, template_revision, turkish_upper
 from evrakci.pipeline.templates.read import read_document
@@ -26,11 +27,13 @@ from evrakci.pipeline.templates.values import SectionReading, VariableValue
 __all__ = [
     "RANGE_EDGE_DETAIL",
     "Group",
+    "ReadResult",
     "Vote",
     "VoteLine",
     "compare_key",
     "distance",
     "document_vote",
+    "failed_text",
     "propose_groups",
     "read_pages",
     "vote",
@@ -50,6 +53,20 @@ def distance(a: str, b: str) -> int:
     return sum(1 for kind, _, _ in edit_ops(a, b) if kind != "eq")
 
 
+@dataclass(frozen=True)
+class ReadResult:
+    read: int  # pages read now
+    failed: dict[str, str]  # page id -> why it could not be read (it is retried by the next run)
+
+
+def _unreadable(template: Template, problem: str) -> dict[str, VariableValue]:
+    """The values of a page that could not be read: every variable flagged and empty, with the
+    problem on a reading where the variable has a box to read."""
+    return {v.key: VariableValue("", 0.0, None, True, "", (
+        (SectionReading(0, "", 0.0, problem),) if v.sections else ()))
+            for v in template.variables}
+
+
 def read_pages(
     job: Job,
     template: Template,
@@ -58,23 +75,41 @@ def read_pages(
     engine: OcrEngine,
     progress: Callable[[int, int], None] | None = None,
     should_stop: Callable[[], bool] | None = None,
-) -> int:
-    """Read each page as a one-page document into `job.page_values`; returns how many pages were
-    read now. Pages already read with this template and revision are skipped, so a stopped run
-    resumes."""
+) -> ReadResult:
+    """Read each page as a one-page document into `job.page_values`. Pages already read with
+    this template and revision are skipped, so a stopped run resumes. A page that cannot be
+    read (its file, the PDF or the engine fails) is stored as unreadable without a source, so
+    the next run tries it again; the run goes on. Whether the engine is there at all is the
+    caller's check (`engine.available()`), made once before."""
     source = (template.id, template_revision(template))
     total, read = len(page_ids), 0
+    failed: dict[str, str] = {}
     for number, pid in enumerate(page_ids, 1):
         if should_stop is not None and should_stop():
             break
         if job.page_value_sources.get(pid) != source:
-            image = page_image(pid)
-            job.page_values[pid] = read_document(template, 1, lambda _, image=image: image, engine)
-            job.page_value_sources[pid] = source
-            read += 1
+            try:
+                image = page_image(pid)
+                values = read_document(template, 1, lambda _, image=image: image, engine)
+            except (OSError, pdfium.PdfiumError, EngineUnavailable, RuntimeError) as error:
+                failed[pid] = f"Sayfa okunamadı: {error}"
+                job.page_values[pid] = _unreadable(template, failed[pid])
+                job.page_value_sources.pop(pid, None)
+            else:
+                job.page_values[pid] = values
+                job.page_value_sources[pid] = source
+                read += 1
         if progress is not None:
             progress(number, total)
-    return read
+    return ReadResult(read, failed)
+
+
+def failed_text(job: Job, failed: Mapping[str, str]) -> str:
+    """"2 sayfa okunamadı: sayfa 3, 7" (positions in the job); "" when nothing failed."""
+    if not failed:
+        return ""
+    positions = sorted(job.position_of(pid) for pid in failed)
+    return f"{len(failed)} sayfa okunamadı: sayfa {', '.join(map(str, positions))}"
 
 
 @dataclass(frozen=True)

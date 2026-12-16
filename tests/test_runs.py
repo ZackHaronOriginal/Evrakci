@@ -1,14 +1,18 @@
+import pypdfium2 as pdfium
+import pytest
 from fakes import job_from_kinds
 from PIL import Image
 
 from evrakci.pipeline.cuts import compute_documents
 from evrakci.pipeline.job import GroupMark
-from evrakci.pipeline.ocr.engine import Reading
+from evrakci.pipeline.ocr.engine import EngineUnavailable, Reading
 from evrakci.pipeline.runs import (
     Group,
+    ReadResult,
     compare_key,
     distance,
     document_vote,
+    failed_text,
     propose_groups,
     read_pages,
     vote,
@@ -300,9 +304,9 @@ def test_read_pages_reads_and_stores():
     job = job_from_kinds({"a": "ppp"})
     engine = FakeEngine()
     seen = []
-    n = read_pages(job, template, job.ordered_page_ids(), blank, engine,
-                   progress=lambda d, t: seen.append((d, t)))
-    assert n == 3 and engine.calls == 3
+    result = read_pages(job, template, job.ordered_page_ids(), blank, engine,
+                        progress=lambda d, t: seen.append((d, t)))
+    assert result == ReadResult(3, {}) and engine.calls == 3
     assert job.page_value_sources["a/0"] == (template.id, template_revision(template))
     assert job.page_values["a/1"][template.variables[0].key].value == "Metin"
     assert seen[-1] == (3, 3)
@@ -313,7 +317,7 @@ def test_read_pages_second_call_reads_nothing():
     job = job_from_kinds({"a": "pp"})
     engine = FakeEngine()
     read_pages(job, template, job.ordered_page_ids(), blank, engine)
-    assert read_pages(job, template, job.ordered_page_ids(), blank, engine) == 0
+    assert read_pages(job, template, job.ordered_page_ids(), blank, engine).read == 0
     assert engine.calls == 2
 
 
@@ -323,16 +327,49 @@ def test_read_pages_rereads_after_revision_change():
     engine = FakeEngine()
     read_pages(job, template, job.ordered_page_ids(), blank, engine)
     template.add_section("VKN", Section(1, (0, 30, 50, 50)))
-    assert read_pages(job, template, job.ordered_page_ids(), blank, engine) == 2
+    assert read_pages(job, template, job.ordered_page_ids(), blank, engine).read == 2
 
 
 def test_read_pages_should_stop():
     template = reading_template()
     job = job_from_kinds({"a": "pppp"})
     engine = FakeEngine()
-    n = read_pages(job, template, job.ordered_page_ids(), blank, engine,
-                   should_stop=lambda: engine.calls >= 2)
-    assert n == 2 and "a/2" not in job.page_values
+    result = read_pages(job, template, job.ordered_page_ids(), blank, engine,
+                        should_stop=lambda: engine.calls >= 2)
+    assert result.read == 2 and "a/2" not in job.page_values
+
+
+@pytest.mark.parametrize("error", [OSError("disk"), pdfium.PdfiumError("bozuk"),
+                                   EngineUnavailable("Tesseract hata verdi")])
+def test_read_pages_a_bad_page_is_stored_unreadable_and_retried_next_run(error):
+    template = reading_template()
+    template.add_variable("Not")  # a variable without a box: nothing to read for it
+    job = job_from_kinds({"a": "ppp"})
+    engine = FakeEngine()
+
+    def image(pid):
+        if pid == "a/1" and engine.calls < 5:
+            raise error
+        return blank(pid)
+
+    result = read_pages(job, template, job.ordered_page_ids(), image, engine)
+    assert result.read == 2 and list(result.failed) == ["a/1"]
+    assert str(error) in result.failed["a/1"]
+    key, note = (v.key for v in template.variables)
+    value = job.page_values["a/1"][key]
+    assert value.flagged and not value.value
+    assert value.readings == (SectionReading(0, "", 0.0, result.failed["a/1"]),)
+    assert job.page_values["a/1"][note] == VariableValue("", 0.0, None, True, "", ())
+    assert "a/1" not in job.page_value_sources and "a/2" in job.page_value_sources
+    engine.calls = 5
+    assert read_pages(job, template, job.ordered_page_ids(), image, engine) == ReadResult(1, {})
+    assert job.page_values["a/1"][key].value == "Metin"
+
+
+def test_failed_text_lists_the_positions():
+    job = job_from_kinds({"a": "pppp"})
+    assert failed_text(job, {}) == ""
+    assert failed_text(job, {"a/3": "x", "a/1": "y"}) == "2 sayfa okunamadı: sayfa 2, 4"
 
 
 # staff decisions and old machine marks

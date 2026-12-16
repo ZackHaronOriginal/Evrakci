@@ -266,3 +266,24 @@ def test_removing_and_adding_a_value_cut_uses_the_cut_commands(qtbot, setup):
     assert ctl.job.group_marks["b1/3"].reason == "elle" and ctl.job.group_marks["b1/3"].cut
     ctl.undo()
     assert ctl.job.group_marks["b1/3"].reason == "kaldirildi"
+
+
+def test_a_page_that_cannot_be_read_is_counted_and_the_rest_is_grouped(qtbot, monkeypatch, setup):
+    screen, ctl, _templates, _template = setup
+
+    class Flaky(FakeEngine):
+        def read_region(self, image):
+            text = self.texts.pop(0)
+            if text == "HATA":
+                raise EngineUnavailable("Tesseract hata verdi")
+            return Reading(text, 0.95)
+
+    screen.engine = lambda: Flaky(["1111", "1111", "HATA", "1111", "2222", "2222"])
+    seen = _drive(qtbot, monkeypatch, then=lambda d: _idle(qtbot, d))
+    screen.group_by_value()
+    dialog = seen[0]
+    assert dialog.plan is not None and dialog.summary.text().startswith("2 belge")
+    assert dialog.error.text().startswith("1 sayfa okunamadı: sayfa 3")
+    assert ctl.job.page_values["b1/2"]  # kept as unreadable ...
+    assert "b1/2" not in ctl.job.page_value_sources  # ... and tried again by the next read
+    assert len(ctl.job.page_value_sources) == 5

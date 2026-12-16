@@ -58,6 +58,12 @@ mean that page; a section on page 2+ gives the existing NO_PAGE reading). Result
 format stays 2). A page already read with the same template and revision is skipped, so a stopped run resumes;
 the CLI saves every 25 pages.
 
+A page that cannot be read (its file, the PDF or the engine fails on it) does not stop the run: it is stored with
+every variable flagged and empty (the error on a `SectionReading(problem=…)` where the variable has a box) and
+**no** source, so the next run tries it again. `read_pages` returns `ReadResult(read, failed)` (page id → Turkish
+message); `plan-olustur` prints `N sayfa okunamadı: sayfa …` with each page's error, the window's dialog shows the
+same line. Whether the engine is there at all is still checked once, before reading.
+
 ## 5. Grouping (`pipeline/runs.py`, pure, no imaging)
 
 Input: the pages in job order, grouped by the documents the job already has (QR, manual and filter cuts are hard
@@ -191,3 +197,4 @@ of them is needed for CLI parity here, because uncertain cuts reach Dışa Aktar
 6. Vote ties are flagged for review, never decided silently.
 7. A plan whose range begins inside a document cuts there as an uncertain machine cut (`aralik`, "Aralık sınırı"),
    not a staff cut; a later plan over the whole job recomputes it.
+8. A page that fails to read is stored unreadable and retried by the next run; the run goes on.

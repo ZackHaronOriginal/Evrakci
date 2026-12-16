@@ -1983,3 +1983,25 @@ def test_r6_the_status_bar_says_a_search_hides_kontrol_values_with_several_templ
     win.degerler.search.setText("firma 2")  # hides the Kontrol value of document 1
     text = win.degerler._status_items["kontrol"].accessibleName()
     assert "işin tamamında" in text and "arama" in text
+
+
+# -- content grouping: the vote line ---------------------------------------------------------
+def test_vote_line_shows_support_and_other_readings_only_for_voted_documents(qtbot, setup):
+    ctl, templates, template, sicil = setup
+    screen = _screen(qtbot, ctl, templates)
+    assert screen.select_value(1, sicil.key) and screen.side.value.vote.isHidden()
+    pids = ctl.documents()[0].page_ids
+    ctl.job.page_values = {pids[0]: {sicil.key: GOOD}}
+    screen.refresh()
+    assert screen.select_value(1, sicil.key)
+    label = screen.side.value.vote
+    assert not label.isHidden() and label.text() == "Oylama: 1/1 sayfa"
+
+
+def test_vote_lines_wording():
+    from evrakci.pipeline.runs import VoteLine
+    from evrakci.ui.degerler import vote_lines
+
+    assert vote_lines(None) == []
+    assert vote_lines(VoteLine(3, 4, (("128", 1),))) == [
+        "Oylama: 3/4 sayfa", "Diğer okunanlar: 128 (1 sayfa)"]

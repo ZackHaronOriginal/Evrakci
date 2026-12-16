@@ -612,6 +612,8 @@ class ValueCard(QFrame):
         self.suggestion = MarkedText("big", "changed")
         self.level = LevelText()
         self.why = _caption("", wrap=True)
+        self.vote = _caption("", wrap=True)  # "Oylama: 3/4 sayfa" of a voted document
+        self.vote.hide()
         col.addWidget(self.read_label)
         col.addSpacing(2)
         col.addWidget(self.read)
@@ -636,8 +638,15 @@ class ValueCard(QFrame):
         col.addSpacing(m.size("s1"))
         col.addWidget(self.level)
         col.addSpacing(m.size("s1"))
+        col.addWidget(self.vote)
         col.addWidget(self.why)
         self._spacer = col.itemAt(3).spacerItem()
+
+    def set_vote(self, lines: list[str]) -> None:
+        """The vote line(s) of a document made by content grouping; empty hides them."""
+        self.vote.setText("\n".join(lines))
+        self.vote.setVisible(bool(lines))
+        self.layout().invalidate()
 
     def show_flagged(self, read: str, uncertain: tuple[int, ...], suggestion: str,
                      changes: tuple[int, ...]) -> None:

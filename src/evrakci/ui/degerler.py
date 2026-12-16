@@ -46,6 +46,7 @@ from evrakci.pipeline.review import (
     revert_value,
     store_reading,
 )
+from evrakci.pipeline.runs import VoteLine, document_vote
 from evrakci.pipeline.templates.model import Template, template_revision
 from evrakci.pipeline.templates.read import read_document
 from evrakci.ui import icons, refusals, theme
@@ -112,6 +113,17 @@ class SlackComboBox(QComboBox):
     def minimumSizeHint(self) -> QSize:  # noqa: N802
         hint = super().minimumSizeHint()
         return QSize(hint.width() + self.SLACK, hint.height())
+
+def vote_lines(line: VoteLine | None) -> list[str]:
+    """The inspector's wording of a vote (spec section 6)."""
+    if line is None:
+        return []
+    out = [f"Oylama: {line.support}/{line.of} sayfa"]
+    if line.others:
+        out.append("Diğer okunanlar: " + ", ".join(f"{text} ({pages} sayfa)"
+                                                    for text, pages in line.others))
+    return out
+
 
 def build_rows_fast(job: Job, documents, templates: Mapping[str, Template]) -> list[Row]:
     """`degerler_model.build_rows` with the page → template map built once, so a refresh
@@ -1333,6 +1345,7 @@ class DegerlerScreen(QWidget):
             side.source.show_blank("Değer seçilmedi",
                                    "Okunan değerler burada kaynağıyla görünür.")
             side.set_blank(True)
+            side.value.set_vote([])
             side.set_actions(False, False, False, False)
             self._readings = []
             return
@@ -1372,10 +1385,19 @@ class DegerlerScreen(QWidget):
         card.why.setVisible(bool(card.why.text()))
         self._readings = self._reading_items(cell)
         card.set_readings(self._readings)
+        card.set_vote(self._vote_lines(row, cell))
         side.relayout()
         # Onayla works on every read value: it accepts, confirms, or (already reviewed) moves on
         side.set_actions(cell.value is not None, row.read, row.template is not None,
                          cell.dual, unreadable=cell.level == "okunamadi")
+
+    def _vote_lines(self, row: Row, cell: Cell) -> list[str]:
+        """"Oylama: 3/4 sayfa" and the other readings, for a document made by content grouping."""
+        controller = self.controller()
+        if controller is None or row.template is None:
+            return []
+        found = document_vote(controller.job, row.template, row.document)
+        return vote_lines(found.get(cell.key)) if found else []
 
     @staticmethod
     def _reading_items(cell: Cell) -> list[ReadingItem]:

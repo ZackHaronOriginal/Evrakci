@@ -1,9 +1,18 @@
 from fakes import job_from_kinds
 from PIL import Image
 
+from evrakci.pipeline.cuts import compute_documents
 from evrakci.pipeline.job import GroupMark
 from evrakci.pipeline.ocr.engine import Reading
-from evrakci.pipeline.runs import Group, compare_key, distance, propose_groups, read_pages, vote
+from evrakci.pipeline.runs import (
+    Group,
+    compare_key,
+    distance,
+    document_vote,
+    propose_groups,
+    read_pages,
+    vote,
+)
 from evrakci.pipeline.templates.model import Section, Template, template_revision
 from evrakci.pipeline.templates.values import SectionReading, VariableValue
 
@@ -372,3 +381,28 @@ def test_vote_only_empty_key_readings_is_flagged_suggestion():
     key = template.variables[0].key
     v = vote(template, [{key: val("VERGİ NO:")}])[key]
     assert v.value.flagged and v.value.suggestion == "VERGİ NO:" and v.support == 0
+
+
+# document_vote (the Değerler vote line)
+
+def test_document_vote_counts_support_and_other_readings():
+    template = make_template()
+    job = job_with(["127", "127", "128", "127"], template)
+    doc = compute_documents(job)[0]
+    lines = document_vote(job, template, doc)
+    line = lines[template.group_keys()[0].key]
+    assert (line.support, line.of) == (3, 4)
+    assert line.others == (("128", 1),)
+
+
+def test_document_vote_is_none_without_page_values():
+    template = make_template()
+    job = job_with([None, None], template)
+    assert document_vote(job, template, compute_documents(job)[0]) is None
+
+
+def test_document_vote_ignores_equivalent_spellings_as_others():
+    template = make_template()
+    job = job_with(["Örnek Ltd", "örnek ltd", "Başka"], template)
+    line = document_vote(job, template, compute_documents(job)[0])[template.group_keys()[0].key]
+    assert line.support == 2 and line.others == (("Başka", 1),)

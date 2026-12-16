@@ -15,7 +15,7 @@ from statistics import mean
 
 from PIL import Image
 
-from evrakci.pipeline.cuts import compute_documents, cut_kinds
+from evrakci.pipeline.cuts import Document, compute_documents, cut_kinds
 from evrakci.pipeline.job import GroupMark, Job
 from evrakci.pipeline.ocr.engine import OcrEngine
 from evrakci.pipeline.ocr.metrics import edit_ops
@@ -23,7 +23,17 @@ from evrakci.pipeline.templates.model import Template, template_revision, turkis
 from evrakci.pipeline.templates.read import read_document
 from evrakci.pipeline.templates.values import SectionReading, VariableValue
 
-__all__ = ["Group", "Vote", "compare_key", "distance", "propose_groups", "read_pages", "vote"]
+__all__ = [
+    "Group",
+    "Vote",
+    "VoteLine",
+    "compare_key",
+    "distance",
+    "document_vote",
+    "propose_groups",
+    "read_pages",
+    "vote",
+]
 
 
 def compare_key(text: str, equivalents: Sequence[tuple[str, str]]) -> str:
@@ -272,3 +282,37 @@ def vote(template: Template, page_values: Sequence[Mapping[str, VariableValue]])
         if outcome is not None:
             result[variable.key] = outcome
     return result
+
+
+@dataclass(frozen=True)
+class VoteLine:
+    """How one variable of a voted document came about, for the Değerler inspector."""
+
+    support: int  # pages that agree with the shown reading
+    of: int  # pages with any text for the variable
+    others: tuple[tuple[str, int], ...]  # (other reading, pages that read it), most pages first
+
+
+def document_vote(job: Job, template: Template, document: Document) -> dict[str, VoteLine] | None:
+    """The vote behind a document's values: {variable key: VoteLine}, recomputed from the page
+    readings of its pages. None when none of its pages has page readings (the document was not
+    made by content grouping)."""
+    page_values = [job.page_values[p] for p in document.page_ids if p in job.page_values]
+    if not page_values:
+        return None
+    lines = {}
+    for key, outcome in vote(template, page_values).items():
+        shown = outcome.value.value or outcome.value.suggestion
+        shown_key = compare_key(shown, template.equivalents)
+        counts: dict[str, tuple[str, int]] = {}
+        for pv in page_values:
+            value = pv.get(key)
+            if value is None:
+                continue
+            read = value.value or value.suggestion
+            ck = compare_key(read, template.equivalents) if read else ""
+            if ck and ck != shown_key:
+                counts[ck] = (counts[ck][0], counts[ck][1] + 1) if ck in counts else (read, 1)
+        others = tuple(sorted(counts.values(), key=lambda item: -item[1]))
+        lines[key] = VoteLine(outcome.support, outcome.of, others)
+    return lines

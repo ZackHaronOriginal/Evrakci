@@ -184,8 +184,7 @@ def context_menu(screen, action: Callable[[str], QAction], parent: QWidget) -> Q
     menu.addAction(_dimmed(screen, "kontrol.sablon_kaldir", menu, screen.can_remove_template()))
     menu.addAction(action("kontrol.filtre"))
     menu.addAction(_dimmed(screen, "kontrol.filtre_kaldir", menu, screen.can_remove_filter()))
-    menu.addAction(_without_access_key(screen, action("kontrol.degere_gore_bol"), menu,
-                                       "group_by_value"))  # its letter is taken in this menu
+    menu.addAction(action("kontrol.degere_gore_bol"))
     menu.addSeparator()
     menu.addAction(action("kontrol.belgeyi_sec"))
     menu.addAction(_without_access_key(screen, action("kontrol.sec"), menu))  # S is Sayfayı sil
@@ -202,14 +201,13 @@ def context_menu(screen, action: Callable[[str], QAction], parent: QWidget) -> Q
     return menu
 
 
-def _without_access_key(screen, source: QAction, parent: QWidget,
-                        method: str = "select_by") -> QAction:
+def _without_access_key(screen, source: QAction, parent: QWidget) -> QAction:
     """A copy of the registry command whose label has no & (its letter belongs to another
     item of the same menu)."""
     item = QAction(source.text().replace("&", ""), parent)
     item.setIcon(source.icon())
     item.setToolTip(source.toolTip())
-    item.triggered.connect(lambda *_: getattr(screen, method)())
+    item.triggered.connect(lambda *_: screen.select_by())
     return item
 
 

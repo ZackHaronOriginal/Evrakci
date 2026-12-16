@@ -271,3 +271,8 @@ def test_menu_text_keeps_access_key_and_buttons_do_not(app, window):
     registry = Registry(window)
     assert registry.action("app.yeni_is").text() == "&Yeni iş oluştur…"
     assert registry.action("app.sonraki_bolge").text() == "Sonraki bölge"
+
+
+def test_existing_access_keys_stay_where_they_were(app):
+    assert actions.access_key(actions.spec("degerler.eksikleri_oku").text) == "E"
+    assert actions.access_key(actions.spec("kontrol.degere_gore_bol").text) is None

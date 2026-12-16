@@ -169,3 +169,13 @@ def test_a_failed_edit_keeps_the_page_readings(ctl, qtbot):
     with qtbot.waitSignal(ctl.status):
         ctl.add_cut("a/2")  # a QR page already cuts
     assert ctl.job.page_values == values and ctl.job.page_value_sources == sources
+
+
+def test_rotating_drops_the_page_reading_and_undo_does_not_bring_it_back(ctl):
+    _template, _pids, values, sources = _page_readings(ctl)
+    ctl.store_page_values(values, sources)
+    ctl.rotate("a/0", 90)
+    assert "a/0" not in ctl.job.page_values
+    ctl.undo()  # the reading was of the turned page: it is read again, never guessed back
+    assert "a/0" not in ctl.job.page_values and "a/0" not in ctl.job.page_value_sources
+    assert "a/0" not in _saved(ctl)["page_values"] and "a/1" in _saved(ctl)["page_values"]

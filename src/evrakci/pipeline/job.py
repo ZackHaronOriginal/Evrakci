@@ -167,9 +167,14 @@ class Job:
         self.templates.append(TemplateApplication(NO_TEMPLATE, ids))
 
     def rotate(self, pid: str, degrees: int) -> None:
+        """Turn the page; its content-grouping reading was made upright as it was, so it goes
+        (the next grouping read reads the page again)."""
         if degrees % 90:
             raise ValueError("rotation must be a multiple of 90")
         total = (self.rotations.get(self._check(pid), 0) + degrees) % 360
+        if degrees % 360:
+            self.page_values.pop(pid, None)
+            self.page_value_sources.pop(pid, None)
         if total:
             self.rotations[pid] = total
         else:

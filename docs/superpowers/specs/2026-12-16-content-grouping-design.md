@@ -56,7 +56,8 @@ the file ignores them. `template_revision` does not include them (they do not ch
 mean that page; a section on page 2+ gives the existing NO_PAGE reading). Results go to
 **`Job.page_values[pid]`** with **`Job.page_value_sources[pid] = (template_id, revision)`** (additive job fields,
 format stays 2). A page already read with the same template and revision is skipped, so a stopped run resumes;
-the CLI saves every 25 pages.
+the CLI saves every 25 pages. Rotating a page (`Job.rotate`) drops its page reading and source, so the next grouping read
+reads the turned page again.
 
 A page that cannot be read (its file, the PDF or the engine fails on it) does not stop the run: it is stored with
 every variable flagged and empty (the error on a `SectionReading(problem=…)` where the variable has a box) and

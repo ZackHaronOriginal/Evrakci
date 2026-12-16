@@ -153,3 +153,13 @@ def test_remove_batch_drops_its_marks_and_page_values():
     job.page_value_sources["a/1"] = ("tpl", "r")
     job.remove_batch("a")
     assert not (job.group_marks or job.page_values or job.page_value_sources)
+
+
+def test_rotating_a_page_drops_its_page_reading_so_it_is_read_again():
+    job = make()
+    for pid in ("a/0", "a/1"):
+        job.page_values[pid] = {"k": value()}
+        job.page_value_sources[pid] = ("t1", "r")
+    job.rotate("a/0", 90)
+    assert "a/0" not in job.page_values and "a/0" not in job.page_value_sources
+    assert job.page_values["a/1"] and job.page_value_sources["a/1"] == ("t1", "r")

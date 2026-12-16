@@ -626,8 +626,9 @@ class YukleScreen(QWidget):
             self.add_paths([Path(p) for p in paths])  # queues while a read runs (F-yukle-17)
 
     def choose_folder(self) -> None:
-        """Klasör ekle…: the PDFs directly in a folder, in the order the user picks (the same
-        function as the CLI's --klasor); they then go the way added files do."""
+        """Klasör ekle…: the PDFs in a folder and its subfolders, in the order the user picks
+        (the same function as the CLI's --klasor, which stays top-folder); they then go the way
+        added files do."""
         if self.loading():
             self.refused.emit(BUSY_REASON)
             return
@@ -640,7 +641,7 @@ class YukleScreen(QWidget):
             return
         order = dict(SORT_CHOICES)[label]
         try:
-            pdfs = sorted_pdfs(Path(folder), order)
+            pdfs = sorted_pdfs(Path(folder), order, recursive=True)
         except OSError:
             self._tell("Klasör okunamadı. Klasörün açık olduğundan emin olup yeniden deneyin.",
                        "kontrol")
@@ -649,8 +650,7 @@ class YukleScreen(QWidget):
         if prefs is not None:
             prefs.add_recent_folder(folder)
         if not pdfs:
-            self._tell("Bu klasörde PDF yok. Yalnızca klasörün kendisindeki PDF dosyaları "
-                       "eklenir.", "kontrol")
+            self._tell("Bu klasörde PDF yok. Yalnızca PDF dosyaları eklenir.", "kontrol")
             return
         self.add_paths(pdfs, name=Path(folder).name)
 

@@ -16,14 +16,17 @@ def _natural_key(name: str) -> list:
             for part in re.split(r"(\d+)", name.casefold())]
 
 
-def sorted_pdfs(folder: Path, order: str = "olusturma") -> list[Path]:
+def sorted_pdfs(folder: Path, order: str = "olusturma", recursive: bool = False) -> list[Path]:
     """The `*.pdf` files directly in `folder` (any letter case), in `order`: by creation time
     (modification time where the system keeps none), by modification time, or by name. Equal
-    times fall back to the natural name order."""
+    times fall back to the natural name order. `recursive` also takes the subfolders' files (the
+    tie-break is then the natural order of the path relative to `folder`)."""
     if order not in ORDERS:
         raise ValueError(f"unknown order: {order}")
-    files = [p for p in Path(folder).iterdir() if p.suffix.casefold() == ".pdf" and p.is_file()]
-    files.sort(key=lambda p: _natural_key(p.name))
+    root = Path(folder)
+    found = root.rglob("*") if recursive else root.iterdir()
+    files = [p for p in found if p.suffix.casefold() == ".pdf" and p.is_file()]
+    files.sort(key=lambda p: _natural_key(p.relative_to(root).as_posix()))
     if order == "ad":
         return files
 

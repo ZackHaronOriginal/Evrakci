@@ -659,3 +659,29 @@ def test_tab_enters_the_row_on_one_chip_and_arrows_move_inside(qtbot, tmp_path):
         if QApplication.focusWidget() is screen.timeline:
             break
     assert QApplication.focusWidget() is screen.timeline
+
+
+def test_a_saved_kesim_filter_shows_selects_and_survives_a_reload(qtbot, tmp_path):
+    from evrakci.pipeline.job import GroupMark
+
+    reasons = {"reasons": ["benzer", "okunamadi"]}
+    template = _template(tmp_path, ("Belirsizler", "kesim", reasons))
+    window = _window(qtbot, tmp_path, SPEC)
+    job = window.kontrol.controller.job
+    ids = job.ordered_page_ids()
+    job.group_marks[ids[4]] = GroupMark("benzer", "", True)
+    job.group_marks[ids[5]] = GroupMark("okunamadi", "", True)
+    job.group_marks[ids[8]] = GroupMark("karisik", "", False)  # not among the chosen reasons
+    window.kontrol._chips_sync()
+    chip = _chip(window, "Belirsizler")
+    chip.click()
+    assert _chosen(window) == [4, 5]
+    chip.click()
+    assert _chosen(window) == []
+    reloaded = _stored(tmp_path, template.id)  # the file keeps kind and params
+    assert [(f.name, f.kind, f.params) for f in reloaded.saved_filters] == [
+        ("Belirsizler", "kesim", reasons)]
+    window.kontrol._chips_invalidate()
+    window.kontrol._chips_sync()
+    _chip(window, "Belirsizler").click()
+    assert _chosen(window) == [4, 5]

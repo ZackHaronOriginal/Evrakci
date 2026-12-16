@@ -167,6 +167,19 @@ def test_folder_add_to_an_open_job_adds_batches_in_order(qtbot, tmp_path, monkey
     assert _names(window.yukle) == ["ilk.pdf", "a.pdf", "b.pdf", "c.pdf"]
 
 
+def test_folder_add_includes_subfolders(qtbot, tmp_path, monkeypatch):
+    folder = _folder(tmp_path)
+    sub = folder / "alt"
+    sub.mkdir()
+    os.utime(make_pdf(sub / "d.pdf", [text_page("d")]), (400, 400))
+    window = _yukle(qtbot, tmp_path)
+    _choose(monkeypatch, folder, "Değiştirme tarihi")
+    with qtbot.waitSignal(window.yukle.job_opened, timeout=20000):
+        window.yukle.choose_folder()
+    qtbot.waitUntil(lambda: not window.yukle.busy(), timeout=20000)
+    assert _names(window.yukle) == ["c.pdf", "a.pdf", "b.pdf", "d.pdf"]
+
+
 def test_an_empty_folder_says_so_and_adds_nothing(qtbot, tmp_path, monkeypatch):
     empty = tmp_path / "bos"
     empty.mkdir()

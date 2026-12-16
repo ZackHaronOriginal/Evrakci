@@ -61,3 +61,13 @@ def test_empty_folder_and_bad_order(tmp_path):
     assert sorted_pdfs(tmp_path) == []
     with pytest.raises(ValueError):
         sorted_pdfs(tmp_path, "rastgele")
+
+
+def test_recursive_takes_subfolders_in_one_order(tmp_path):
+    (tmp_path / "alt").mkdir()
+    touch(tmp_path, "b.pdf", 300)
+    touch(tmp_path / "alt", "a.PDF", 100)
+    touch(tmp_path / "alt", "not.txt", 50)
+    assert names(sorted_pdfs(tmp_path, "degistirme", recursive=True)) == ["a.PDF", "b.pdf"]
+    assert names(sorted_pdfs(tmp_path, "degistirme")) == ["b.pdf"]  # the default stays flat
+    assert names(sorted_pdfs(tmp_path, "ad", recursive=True)) == ["a.PDF", "b.pdf"]

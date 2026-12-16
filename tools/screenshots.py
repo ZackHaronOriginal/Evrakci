@@ -4,6 +4,7 @@
     QT_QPA_PLATFORM=offscreen python tools/screenshots.py matrix OUT_DIR  # full matrix
     QT_QPA_PLATFORM=offscreen python tools/screenshots.py matrix --allow OUT_DIR  # report only
     QT_QPA_PLATFORM=offscreen python tools/screenshots.py states OUT_DIR  # A's other states
+    QT_QPA_PLATFORM=offscreen python tools/screenshots.py grouping OUT_DIR  # content grouping
 
 Builds a throwaway job (fake scanned pages, QR separators, two templates, some values that
 need a check) in a temp folder. The matrix mode saves OUT_DIR/<tab>-<theme>-<w>x<h>-<text>.png
@@ -420,6 +421,100 @@ def run_states(app: QApplication, tmp: Path, out: Path, compare: bool) -> list[s
     return clipped
 
 
+GROUPING_TEXTS = ["48210", "48210", "48210", "48216", "77001", "77001", "52100", "52109", "52100"]
+
+
+class _ScriptedEngine:
+    """Reads the given texts in order, one per region read (a page is one read)."""
+
+    def __init__(self, texts) -> None:
+        self.texts = list(texts)
+
+    def available(self):
+        return None
+
+    def read_region(self, _image):
+        from evrakci.pipeline.ocr.engine import Reading
+
+        return Reading(self.texts.pop(0), 0.95)
+
+
+def run_grouping(app: QApplication, tmp: Path, out: Path) -> None:
+    """Content grouping (invented pages and numbers): the Şablonlar settings, the "Değere göre
+    böl" dialog with its summary, Kontrol's timeline with a value cut and an uncertain mark, and
+    Değerler with the vote line. 1366x768, light, 100 %."""
+    manager = theme.manager()
+    manager.set_text_scale(100)
+    manager.set_mode("light")
+    root = tmp / "grouping"
+    root.mkdir()
+    pdf = make_pdf(root / "tarama-2026-11-05-0900.pdf",
+                   [text_page(c) for c in "ABCDEFGHI"])
+    store = JobStore(root / "jobs")
+    templates = TemplateStore(root / "tpl")
+    template = templates.create("Faaliyet Belgesi")
+    sicil = template.add_variable("Sicil_No", required=True)
+    template.add_section("Sicil_No", Section(1, (20, 30, 90, 42)))
+    template.set_group_key("Sicil_No", True)
+    template.add_equivalent("LİMİTED ŞİRKETİ", "LTD. ŞTİ.")
+    template.add_equivalent("VERGİ NO:", "")
+    template.set_pattern("{Sicil_No}")
+    templates.save(template)
+    job = store.create_job("Kasım 2026 faaliyet belgeleri", [pdf])
+    window = MainWindow(store, templates, settings_path=root / "ayar.json")
+    window.resize(1366, 768)
+    window.show()
+    window.yukle.open_job(store.load(job.id))
+    deadline = time.monotonic() + 30
+    while window.controller() is None and time.monotonic() < deadline:
+        QApplication.processEvents()
+        time.sleep(0.01)
+    ctl = window.controller()
+
+    window.tabs.setCurrentIndex(SLUGS.index("sablonlar"))
+    _settle(app, window=window)
+    window.sablon.open_template(template.id)
+    _settle(app, window=window)
+    window.sablon.select_variable("Sicil_No")
+    _settle(app, window=window)
+    dialog = window.sablon.side.grouping
+    dialog.show()
+    _settle(app)
+    dialog.grab().save(str(out / "sablonlar-gruplama.png"))
+    dialog.hide()
+    window.grab().save(str(out / "sablonlar-anahtar.png"))
+
+    window.tabs.setCurrentIndex(SLUGS.index("kontrol"))
+    _settle(app, window=window)
+    from evrakci.ui.kontrol_group import GroupDialog
+
+    group = GroupDialog(ctl, {template.id: template}, ctl.job.ordered_page_ids(), template.id,
+                        lambda: _ScriptedEngine(GROUPING_TEXTS), window.kontrol)
+    group.show()
+    group.read.click()
+    deadline = time.monotonic() + 30
+    while (group.running() or group.plan is None) and time.monotonic() < deadline:
+        QApplication.processEvents()
+        time.sleep(0.01)
+    _settle(app)
+    group.grab().save(str(out / "kontrol-bol-diyalog.png"))
+    group.apply.click()
+    _settle(app, window=window)
+    window.grab().save(str(out / "kontrol-deger-kesimi.png"))
+
+    window.tabs.setCurrentIndex(SLUGS.index("degerler"))
+    _settle(app, window=window)
+    window.degerler.select_value(1, sicil.key)
+    _settle(app, window=window)
+    window.grab().save(str(out / "degerler-oylama.png"))
+    window.close()
+    window.deleteLater()
+    _settle(app)
+    for name in ("sablonlar-gruplama", "sablonlar-anahtar", "kontrol-bol-diyalog",
+                 "kontrol-deger-kesimi", "degerler-oylama"):
+        print(out / f"{name}.png")
+
+
 def force_custom_frame() -> None:
     """The custom title band with its caption buttons on every platform (README §3.3: the
     band the owner approved in A, which the Linux build would otherwise replace with the
@@ -431,7 +526,8 @@ def force_custom_frame() -> None:
 
 def main() -> int:
     force_custom_frame()
-    flags = {a for a in sys.argv[1:] if a.startswith("--") or a in ("matrix", "states")}
+    flags = {a for a in sys.argv[1:]
+             if a.startswith("--") or a in ("matrix", "states", "grouping")}
     args = [a for a in sys.argv[1:] if a not in flags]
     matrix = bool(flags & {"--matrix", "matrix"})
     out = Path(args[0] if args else "docs/screenshots")
@@ -439,6 +535,9 @@ def main() -> int:
     app = QApplication.instance() or QApplication(sys.argv)
     configure_application(app)
     with tempfile.TemporaryDirectory() as tmp:
+        if flags & {"grouping", "--grouping"}:
+            run_grouping(app, Path(tmp), out)
+            return 0
         if flags & {"states", "--states"}:
             clipped = run_states(app, Path(tmp), out, "--compare" in flags)
             return 0 if not clipped or "--allow" in flags else 1

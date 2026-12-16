@@ -179,6 +179,37 @@ evrakci is oku <id>                                               # read every t
 
 Templates can be shared between PCs with `sablon disa-aktar` / `sablon ice-aktar`.
 
+### Grouping by content (değere göre bölme)
+
+For scans with one page per PDF where a new document starts when a value on the page changes
+(a registry number, say). Mark one or more variables of a template as a **grouping key**; pages
+are read, cut where the key changes, and the most common reading in each group wins (a vote).
+Close misreads (within the template's tolerance, default 1 character) and spelling
+equivalents ("LİMİTED ŞİRKETİ" = "LTD. ŞTİ.") count as the same value. Doubtful cuts are marked
+for review, never decided silently.
+
+```bash
+evrakci sablon anahtar <sablon> "Sicil No" acik                  # a variable becomes a grouping key
+evrakci sablon esdeger <sablon> ekle "LİMİTED ŞİRKETİ" "LTD. ŞTİ."
+evrakci sablon benzerlik <sablon> 1                              # tolerance, 0-5 characters
+evrakci is olustur "Kasım taramaları" --klasor tarama/ --sirala olusturma   # a whole folder
+evrakci is plan-olustur <id> --sablon <sablon> --cikti plan.json  # reads, groups, votes
+evrakci is plan-uygula <id> plan.json                            # cuts + values into the job
+evrakci is sec <id> kesim                                        # the uncertain cuts
+evrakci is disa-aktar <id> --cikti cikti
+```
+
+`plan.json` is plain text and may be edited before applying: move a page to the neighbouring
+group, or change a group's `value` (a changed value is kept as a correction). A job that changed
+since the plan was made refuses it; build the plan again. In the window: **Kontrol → Değere
+göre böl…** does the same in one undo step, **Şablonlar** has the grouping key check box and
+"Gruplama…" settings, and **Değerler** shows the vote ("Oylama: 3/4 sayfa", the other readings).
+
+| | |
+|---|---|
+| ![Gruplama ayarları](docs/screenshots/content-grouping/sablonlar-gruplama.png) | ![Değere göre böl](docs/screenshots/content-grouping/kontrol-bol-diyalog.png) |
+| ![Değer kesimleri](docs/screenshots/content-grouping/kontrol-deger-kesimi.png) | ![Oylama](docs/screenshots/content-grouping/degerler-oylama.png) |
+
 ### Review and export
 
 ```bash

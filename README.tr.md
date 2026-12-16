@@ -134,6 +134,38 @@ evrakci is oku <no>                                               # şablonlu t�
 
 Şablonlar `sablon disa-aktar` / `sablon ice-aktar` ile başka bilgisayarlara taşınabilir.
 
+### İçeriğe göre bölme (değere göre bölme)
+
+Her sayfası ayrı PDF olan taramalar için: sayfadaki bir değer (örneğin sicil numarası)
+değiştiğinde yeni belge başlar. Şablonda bir ya da daha çok değişkeni **gruplama anahtarı**
+yapın; sayfalar okunur, anahtar değişen yerden kesilir ve her grupta en çok görülen okuma
+kazanır (oylama). Yakın yanlış okumalar (şablonun benzerlik payı içinde, varsayılan 1 karakter)
+ve eşdeğer yazımlar ("LİMİTED ŞİRKETİ" = "LTD. ŞTİ.") aynı değer sayılır. Şüpheli kesimler
+sessizce karara bağlanmaz, kontrol için işaretlenir.
+
+```bash
+evrakci sablon anahtar <sablon> "Sicil No" acik                  # değişken gruplama anahtarı olur
+evrakci sablon esdeger <sablon> ekle "LİMİTED ŞİRKETİ" "LTD. ŞTİ."
+evrakci sablon benzerlik <sablon> 1                              # benzerlik payı, 0-5 karakter
+evrakci is olustur "Kasım taramaları" --klasor tarama/ --sirala olusturma   # bütün klasör
+evrakci is plan-olustur <no> --sablon <sablon> --cikti plan.json  # okur, gruplar, oylar
+evrakci is plan-uygula <no> plan.json                            # kesimler + değerler işe yazılır
+evrakci is sec <no> kesim                                        # belirsiz kesimler
+evrakci is disa-aktar <no> --cikti cikti
+```
+
+`plan.json` düz metindir, uygulamadan önce elle düzeltilebilir: bir sayfayı komşu gruba taşıyın
+ya da bir grubun `value` değerini değiştirin (değiştirilen değer düzeltme olarak saklanır). Plan
+yapıldıktan sonra değişen bir iş planı reddeder; planı yeniden oluşturun. Pencerede **Kontrol →
+Değere göre böl…** aynı işi tek geri alma adımıyla yapar, **Şablonlar**'da gruplama anahtarı
+kutusu ve "Gruplama…" ayarları, **Değerler**'de oylama ("Oylama: 3/4 sayfa", diğer okunanlar)
+görünür.
+
+| | |
+|---|---|
+| ![Gruplama ayarları](docs/screenshots/content-grouping/sablonlar-gruplama.png) | ![Değere göre böl](docs/screenshots/content-grouping/kontrol-bol-diyalog.png) |
+| ![Değer kesimleri](docs/screenshots/content-grouping/kontrol-deger-kesimi.png) | ![Oylama](docs/screenshots/content-grouping/degerler-oylama.png) |
+
 ### Kontrol ve dışa aktarma
 
 ```bash

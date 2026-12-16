@@ -135,6 +135,9 @@ evrakci is disa-aktar   <iş> --cikti KLASÖR        (unchanged)
 
 - **`plan-olustur`** reads missing page values, groups, votes, writes the file, prints a summary
   (`412 belge, 9 belirsiz kesim`). It changes nothing in the job except the page values it read.
+  Before reading anything it refuses (one Turkish sentence) a template with no grouping key, a range that an
+  "her N sayfa" filter covers any page of, and a `--cikti` whose folder does not exist: what `plan-uygula` or the
+  write would refuse later is refused before hours of reading.
 - **The file may be edited by hand** before applying: move pages between neighbouring groups (cuts), change a
   `value`. A `value` that differs from `voted` is stored as a staff correction (`edited`, wins over later reads).
 - **`plan-uygula`** checks: format/version, the job id, `job_state` unchanged since the plan was made [default:

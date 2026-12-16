@@ -663,16 +663,26 @@ def make_plan(args: argparse.Namespace, store: JobStore) -> int:
 
     job = load_job(store, args.id)
     template = load_template(template_store(args), args.sablon)
-    engine = default_engine()
-    reason = engine.available()
-    if reason:
-        raise UserError(reason)
+    # Everything that would refuse the plan is checked before the (slow) reading.
+    if not template.group_keys():
+        raise UserError("Bu şablonda gruplama anahtarı işaretli değil. Önce bir değişkeni "
+                        f"işaretleyin: evrakci sablon anahtar {template.id} <değişken> acik")
+    if not Path(args.cikti).parent.is_dir():
+        raise UserError(f"Plan dosyasının klasörü yok: {Path(args.cikti).parent}")
     page_ids = [pid for d in compute_documents(job) for pid in d.page_ids]
     if args.sayfalar:
         start, end = parse_range(args.sayfalar)
         page_ids = [pid for pid in page_ids if start <= job.position_of(pid) <= end]
     if not page_ids:
         raise UserError("Okunacak sayfa yok.")
+    wanted = set(page_ids)
+    if any(wanted & application.page_ids for application in job.filters):
+        raise UserError("Bu sayfalarda 'her N sayfa' filtresi var; önce kaldırın "
+                        f"(evrakci is filtre-kaldir {job.id} <aralık>).")
+    engine = default_engine()
+    reason = engine.available()
+    if reason:
+        raise UserError(reason)
     files = store.batch_files(job)
 
     def page_image(pid: str):

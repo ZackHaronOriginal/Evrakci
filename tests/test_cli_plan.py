@@ -208,3 +208,44 @@ def test_plan_olustur_a_bad_page_does_not_stop_the_run(tmp_path, capsys, monkeyp
     monkeypatch.setattr(jobs, "default_engine", lambda: Flaky(["AAAA"]))  # only page 2 again
     assert run("is", "plan-olustur", job, "--sablon", tid, "--cikti", str(plan)) == 0
     assert "okunamadı" not in capsys.readouterr().out
+
+
+class Untouchable(FakeEngine):
+    """Fails the test if anything is read (or even probed)."""
+
+    def available(self):
+        raise AssertionError("checked before the engine")
+
+
+def test_plan_olustur_refuses_a_template_without_a_grouping_key(tmp_path, capsys, monkeypatch):
+    run, last_line, tid = setup(tmp_path, capsys)
+    job = folder_job(tmp_path, run, last_line)
+    run("sablon", "anahtar", tid, "VKN", "kapali")
+    capsys.readouterr()
+    monkeypatch.setattr(jobs, "default_engine", lambda: Untouchable([]))
+    assert run("is", "plan-olustur", job, "--sablon", tid, "--cikti",
+               str(tmp_path / "p.json")) == 2
+    assert "gruplama anahtarı işaretli değil" in capsys.readouterr().err
+
+
+def test_plan_olustur_refuses_a_filtered_range(tmp_path, capsys, monkeypatch):
+    run, last_line, tid = setup(tmp_path, capsys)
+    job = folder_job(tmp_path, run, last_line)
+    run("is", "filtre", job, "3-3", "1")
+    capsys.readouterr()
+    monkeypatch.setattr(jobs, "default_engine", lambda: Untouchable([]))
+    assert run("is", "plan-olustur", job, "--sablon", tid, "--cikti",
+               str(tmp_path / "p.json")) == 2
+    assert "'her N sayfa' filtresi var" in capsys.readouterr().err
+    monkeypatch.setattr(jobs, "default_engine", lambda: FakeEngine(["AAAA", "AAAA"]))
+    assert run("is", "plan-olustur", job, "--sablon", tid, "--sayfalar", "1-2", "--cikti",
+               str(tmp_path / "p.json")) == 0
+
+
+def test_plan_olustur_refuses_a_missing_output_folder(tmp_path, capsys, monkeypatch):
+    run, last_line, tid = setup(tmp_path, capsys)
+    job = folder_job(tmp_path, run, last_line)
+    monkeypatch.setattr(jobs, "default_engine", lambda: Untouchable([]))
+    assert run("is", "plan-olustur", job, "--sablon", tid, "--cikti",
+               str(tmp_path / "yok" / "p.json")) == 2
+    assert "klasörü yok" in capsys.readouterr().err

@@ -320,3 +320,19 @@ def test_plan_over_deleted_page_is_fine():
     plan = plan_of(job, template)
     apply_plan(job, template, plan)
     assert shape(job) == [["0", "2"], ["3"]]
+
+
+def test_a_variable_blank_on_every_page_is_stored_as_read_and_unreadable():
+    from evrakci.pipeline.export import plan_export
+    from evrakci.pipeline.review import needs_reading
+
+    job, template = make_job(["AAAA", "AAAA"])
+    title = template.variables[1].key
+    for pid in job.page_values:
+        del job.page_values[pid][title]  # nothing read on any page
+    apply_plan(job, template, plan_of(job, template))
+    document = compute_documents(job)[0]
+    assert current_values(job, document)[title] == VariableValue("", 0.0, None, True, "", ())
+    assert not needs_reading(job, document, template)
+    checks = plan_export(job, {template.id: template})[0].checks
+    assert not any("okunmadı" in check for check in checks)

@@ -96,6 +96,10 @@ confidence on a tie). The value is stored as a `VariableValue`:
 - `flagged` when nothing unflagged was read (suggestion = best flagged text), or there is a tie for first place;
 - `readings` = one `SectionReading` per distinct candidate (text, best confidence), so Değerler can show the others.
 
+A variable no page has any text for is left out of the vote; when the plan is applied it is stored as read but
+unreadable (`VariableValue("", 0.0, None, flagged=True)`, as `read_document` stores it), so the document counts as
+read and a later "Yalnızca eksikleri oku" does not overwrite the voted values.
+
 Vote support (`3/4 sayfa`) is kept in the plan file and on the group.
 
 ## 7. Plan file, two commands

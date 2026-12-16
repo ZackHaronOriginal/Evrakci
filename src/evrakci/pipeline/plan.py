@@ -219,6 +219,8 @@ def _group_values(template: Template, job: Job, pages: list[str],
             values[key] = outcome.value
         elif text or voted or outcome is not None:
             values[key] = VariableValue(text, 1.0, None, False, edited=True)
+    for variable in template.variables:  # nothing read on any page: read, but unreadable
+        values.setdefault(variable.key, VariableValue("", 0.0, None, True, "", ()))
     return values
 
 

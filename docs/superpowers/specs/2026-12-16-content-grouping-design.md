@@ -173,7 +173,8 @@ new plan over pages replaces the marks on those pages.
 - **Sort** default `olusturma` [default]: `st_birthtime` where the platform gives it (Windows; macOS), else the
   modification time (Linux has no creation time in `os.stat`; a scanner's files are not modified later). Ties and
   equal times: natural name order (`tarama_2` before `tarama_10`). `pipeline/inputs.py:sorted_pdfs`.
-- The window's Yükle screen offers the same: "Klasör ekle" with the sort choice, through the same function.
+- The window's Yükle screen offers the same: "Klasör ekle" with the sort choice, through the same function; it also
+  takes the PDFs in subfolders (`recursive=True`), the CLI's `--klasor` does not. The README says so.
 
 ## 10. Window (existing screens only, no new screen)
 
@@ -209,3 +210,7 @@ of them is needed for CLI parity here, because uncertain cuts reach Dışa Aktar
 8. A page that fails to read is stored unreadable and retried by the next run; the run goes on.
 9. A plan value left as voted, whose vote changed by apply time, waits flagged (suggestion = the planned text);
    only a typed change is a staff correction.
+10. Page readings are machine data: undo steps leave them out and undo/redo keep them (the job file keeps them).
+11. Rotating a page drops its page reading; the next grouping read reads it again.
+12. `plan-olustur` refuses a template without a grouping key, a range under an "her N sayfa" filter and a missing
+    output folder before it reads anything.

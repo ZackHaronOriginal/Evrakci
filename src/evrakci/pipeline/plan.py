@@ -215,10 +215,16 @@ def _group_values(template: Template, job: Job, pages: list[str],
             continue
         text, voted = str(item["value"]), str(item["voted"])
         outcome = votes.get(key)
-        if text == voted and outcome is not None and _shown(outcome.value) == voted:
-            values[key] = outcome.value
-        elif text or voted or outcome is not None:
+        if text != voted:  # staff typed it: a correction that wins over later reads
             values[key] = VariableValue(text, 1.0, None, False, edited=True)
+        elif outcome is not None and _shown(outcome.value) == voted:
+            values[key] = outcome.value
+        elif voted or outcome is not None:
+            # The vote over the pages as applied (pages moved by hand, a re-read) no longer says
+            # what the plan showed: it waits for a look, the plan's text offered as suggestion.
+            readings = outcome.value.readings if outcome is not None else ()
+            suggestion = voted or _shown(outcome.value)
+            values[key] = VariableValue("", 0.0, None, True, suggestion, readings)
     for variable in template.variables:  # nothing read on any page: read, but unreadable
         values.setdefault(variable.key, VariableValue("", 0.0, None, True, "", ()))
     return values

@@ -141,6 +141,9 @@ evrakci is disa-aktar   <iş> --cikti KLASÖR        (unchanged)
   write would refuse later is refused before hours of reading.
 - **The file may be edited by hand** before applying: move pages between neighbouring groups (cuts), change a
   `value`. A `value` that differs from `voted` is stored as a staff correction (`edited`, wins over later reads).
+  A `value` equal to `voted` stores the vote recomputed when the plan is applied; if that vote no longer shows the
+  same text (pages moved by hand, a tie now), the value is stored **flagged** with `voted` as its suggestion, not as
+  a staff correction.
 - **`plan-uygula`** checks: format/version, the job id, `job_state` unchanged since the plan was made [default:
   refuse and ask to rebuild rather than guess], groups contiguous and in job order, covering exactly the plan's
   pages; no "her N sayfa" filter on those pages [default: refuse, ask to remove it first]. Then it applies the
@@ -204,3 +207,5 @@ of them is needed for CLI parity here, because uncertain cuts reach Dışa Aktar
 7. A plan whose range begins inside a document cuts there as an uncertain machine cut (`aralik`, "Aralık sınırı"),
    not a staff cut; a later plan over the whole job recomputes it.
 8. A page that fails to read is stored unreadable and retried by the next run; the run goes on.
+9. A plan value left as voted, whose vote changed by apply time, waits flagged (suggestion = the planned text);
+   only a typed change is a staff correction.

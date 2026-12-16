@@ -170,15 +170,35 @@ def test_edited_value_wins():
     assert current_values(job, doc)[key].value == "Z"
 
 
-def test_stale_voted_text_stored_as_edited():
+def test_stale_voted_text_is_flagged_with_the_planned_text_as_suggestion():
     job, template = make_job(["AAAA", "AAAA", "BBBB"])
     plan = plan_of(job, template)
     key = template.variables[0].key
     for pid in ("a/0", "a/1"):
         job.page_values[pid][key] = val("CCCC")  # a re-read changed what the vote would say
-    apply_plan(job, template, plan)
+    result = apply_plan(job, template, plan)
     stored = current_values(job, compute_documents(job)[0])[key]
-    assert stored.value == "AAAA" and stored.edited
+    assert stored.flagged and not stored.edited and stored.value == ""
+    assert stored.suggestion == "AAAA"
+    assert result.edited_values == 0
+
+
+def test_hand_moved_group_whose_vote_becomes_a_tie_is_not_a_staff_value():
+    job, template = make_job(["AAAA", "AAAA", "BBBB", "BBBB", "BBBB"])
+    key = template.variables[0].key
+    for pid in ("a/2", "a/3"):
+        job.page_values[pid][key] = val("BBBB", 0.95)
+    plan = plan_of(job, template)
+    assert [g["pages"] for g in plan["groups"]] == [["a/0", "a/1"], ["a/2", "a/3", "a/4"]]
+    plan["groups"][0]["pages"] += ["a/2", "a/3"]  # staff moved two pages, nothing else
+    plan["groups"][1]["pages"], plan["groups"][1]["marks"] = ["a/4"], []
+    result = apply_plan(job, template, plan)
+    stored = current_values(job, compute_documents(job)[0])[key]
+    assert stored.flagged and not stored.edited  # 2 against 2: the tie waits in Kontrol
+    assert stored.suggestion == "AAAA"
+    assert {r.text for r in stored.readings} == {"AAAA", "BBBB"}
+    assert result.edited_values == 0
+    assert current_values(job, compute_documents(job)[1])[key].value == "BBBB"
 
 
 def test_existing_manual_cut_is_a_group_start():

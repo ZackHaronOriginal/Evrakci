@@ -25,7 +25,7 @@ def value(text="x"):
 
 
 def test_uncertain_reasons():
-    assert UNCERTAIN_REASONS == ("karisik", "benzer", "tek_sayfa", "okunamadi")
+    assert UNCERTAIN_REASONS == ("karisik", "benzer", "tek_sayfa", "okunamadi", "aralik")
 
 
 def test_split_cuts_at_a_value_mark_with_kind_deger():

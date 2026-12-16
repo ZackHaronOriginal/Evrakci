@@ -220,6 +220,20 @@ def test_partial_range_leaves_the_rest():
     assert shape(job) == [["0", "1"], ["2", "3"], ["4", "5"]]  # the range's start is a cut
 
 
+def test_range_edge_is_an_uncertain_machine_cut_that_a_later_plan_recomputes():
+    job, template = make_job(["AAAA"] * 6)
+    ids = job.ordered_page_ids()
+    plan = build_plan(job, template, ids[2:], {})
+    assert summary_text(plan) == "1 belge, 1 belirsiz kesim"
+    result = apply_plan(job, template, plan)
+    assert result.uncertain == 1
+    assert job.group_marks["a/2"] == GroupMark("aralik", "Aralık burada başlıyor", True)
+    assert shape(job) == [["0", "1"], ["2", "3", "4", "5"]]
+    apply_plan(job, template, plan_of(job, template))  # one final plan over the whole job
+    assert shape(job) == [["0", "1", "2", "3", "4", "5"]]
+    assert "a/2" not in job.group_marks
+
+
 def refusal_cases():
     def format_(plan, job, template):
         plan["format"] = "x"

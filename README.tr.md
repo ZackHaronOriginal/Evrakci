@@ -161,6 +161,12 @@ Değere göre böl…** aynı işi tek geri alma adımıyla yapar, **Şablonlar*
 kutusu ve "Gruplama…" ayarları, **Değerler**'de oylama ("Oylama: 3/4 sayfa", diğer okunanlar)
 görünür.
 
+Büyük bir iş parça parça okunabilir (`--sayfalar 1-500`, sonra `501-1000`, …); ancak bir belgenin
+ortasından başlayan plan, aralığın başında keser ve bu kesimi belirsiz işaretler ("Aralık
+sınırı"). En sonda bütün iş için bir plan daha yapın: okumalar işte saklandığından son geçiş
+hiçbir sayfayı yeniden okumaz, yalnızca gruplar. `--klasor` yalnızca klasörün kendi içindeki
+PDF'leri alır; penceredeki **Klasör ekle** alt klasörlerdekileri de alır.
+
 | | |
 |---|---|
 | ![Gruplama ayarları](docs/screenshots/content-grouping/sablonlar-gruplama.png) | ![Değere göre böl](docs/screenshots/content-grouping/kontrol-bol-diyalog.png) |

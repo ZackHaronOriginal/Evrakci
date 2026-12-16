@@ -406,3 +406,20 @@ def test_document_vote_ignores_equivalent_spellings_as_others():
     job = job_with(["Örnek Ltd", "örnek ltd", "Başka"], template)
     line = document_vote(job, template, compute_documents(job)[0])[template.group_keys()[0].key]
     assert line.support == 2 and line.others == (("Başka", 1),)
+
+
+def test_range_starting_mid_document_starts_with_aralik():
+    template = make_template()
+    job = job_with(["AAA"] * 5, template)
+    groups = propose_groups(job, template, job.ordered_page_ids()[2:])
+    assert shape(groups) == [["2", "3", "4"]]
+    assert groups[0].start == "aralik"
+    assert groups[0].marks["a/2"] == GroupMark("aralik", "Aralık burada başlıyor", True)
+
+
+def test_range_starting_at_a_document_start_has_no_aralik():
+    template = make_template()
+    job = job_with(["AAA"] * 4, template)
+    job.add_cut("a/2")
+    groups = propose_groups(job, template, job.ordered_page_ids()[2:])
+    assert groups[0].start == "manual" and "a/2" not in groups[0].marks

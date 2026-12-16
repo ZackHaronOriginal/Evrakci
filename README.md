@@ -205,6 +205,12 @@ since the plan was made refuses it; build the plan again. In the window: **Kontr
 göre böl…** does the same in one undo step, **Şablonlar** has the grouping key check box and
 "Gruplama…" settings, and **Değerler** shows the vote ("Oylama: 3/4 sayfa", the other readings).
 
+A large job can be read in chunks (`--sayfalar 1-500`, then `501-1000`, …), but a plan made over
+part of a document cuts at the start of its range and marks that cut uncertain ("Aralık
+sınırı"). Finish with one plan over the whole job: the readings are kept in the job, so the final
+pass reads nothing again and only groups. `--klasor` takes only the PDFs directly in the folder;
+the window's **Klasör ekle** also takes those in its subfolders.
+
 | | |
 |---|---|
 | ![Gruplama ayarları](docs/screenshots/content-grouping/sablonlar-gruplama.png) | ![Değere göre böl](docs/screenshots/content-grouping/kontrol-bol-diyalog.png) |

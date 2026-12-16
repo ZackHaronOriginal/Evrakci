@@ -16,7 +16,7 @@ from evrakci.pipeline.cuts import compute_documents
 from evrakci.pipeline.job import UNCERTAIN_REASONS, GroupMark, Job, job_state, parse_page_id
 from evrakci.pipeline.naming import build_name
 from evrakci.pipeline.review import store_reading
-from evrakci.pipeline.runs import propose_groups, vote
+from evrakci.pipeline.runs import RANGE_EDGE_DETAIL, propose_groups, vote
 from evrakci.pipeline.templates.model import Template, template_revision
 from evrakci.pipeline.templates.values import VariableValue
 
@@ -193,8 +193,12 @@ def _group_marks(job: Job, groups: list[tuple[list[str], dict]]) -> dict[str, Gr
                     marks[pid] = GroupMark(item["reason"], detail, False)
             elif pid not in existing:
                 start = group.get("start")
-                marks[pid] = (GroupMark(start, detail, True) if start in _VALUE_STARTS
-                              else GroupMark("elle", "", True))
+                if start == "aralik":  # a machine cut: a later plan over more pages recomputes it
+                    marks[pid] = GroupMark("aralik", RANGE_EDGE_DETAIL, True)
+                elif start in _VALUE_STARTS:
+                    marks[pid] = GroupMark(start, detail, True)
+                else:
+                    marks[pid] = GroupMark("elle", "", True)
             elif (staff := job.group_marks.get(pid)) is not None and staff.cut:
                 marks[pid] = staff  # staff's own cut stays
             elif item is not None and item["reason"] in _KEPT_MARKS:

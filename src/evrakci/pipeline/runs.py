@@ -24,6 +24,7 @@ from evrakci.pipeline.templates.read import read_document
 from evrakci.pipeline.templates.values import SectionReading, VariableValue
 
 __all__ = [
+    "RANGE_EDGE_DETAIL",
     "Group",
     "Vote",
     "VoteLine",
@@ -79,11 +80,12 @@ def read_pages(
 @dataclass(frozen=True)
 class Group:
     page_ids: tuple[str, ...]
-    start: str  # what started it: an existing cut kind, or "degisti" / "karisik"
+    start: str  # what started it: an existing cut kind, "degisti" / "karisik", or "aralik"
     marks: Mapping[str, GroupMark]
 
 
 _VALUE_CUTS = ("degisti", "karisik")
+RANGE_EDGE_DETAIL = "Aralık burada başlıyor"  # the detail of an "aralik" mark
 
 
 class _Run:
@@ -131,7 +133,8 @@ def _page_keys(job: Job, template: Template, pid: str) -> dict[str, tuple[str, s
 
 
 def _segments(job: Job, page_ids: Sequence[str]) -> list[tuple[str, list[str]]]:
-    """Pages of the range cut at the existing documents: [(what started it, page ids)]."""
+    """Pages of the range cut at the existing documents: [(what started it, page ids)]. A range
+    that begins inside a document starts with "aralik" (the range edge)."""
     wanted = set(page_ids)
     # Marks made by an earlier grouping are replaced, so they are not boundaries; staff's are.
     staff = {pid: mark for pid, mark in job.group_marks.items()
@@ -143,7 +146,9 @@ def _segments(job: Job, page_ids: Sequence[str]) -> list[tuple[str, list[str]]]:
         pages = [pid for pid in document.page_ids if pid in wanted]
         if pages:
             kind = kinds.get(pages[0], "start")
-            if kind == "deger":
+            if pages[0] != document.page_ids[0]:
+                kind = "aralik"
+            elif kind == "deger":
                 kind = "elle"  # only staff's marks are left, so a value start is staff's cut
             segments.append((kind, pages))
     return segments
@@ -154,6 +159,8 @@ def _walk(job: Job, template: Template, start: str, pages: list[str],
     names = {v.key: v.name for v in template.group_keys()}
     runs = [_Run(start)]
     removed = {pid for pid, mark in job.group_marks.items() if mark.reason == "kaldirildi"}
+    if start == "aralik":
+        marks[pages[0]] = GroupMark("aralik", RANGE_EDGE_DETAIL, True)
     for pid in pages:
         keys = _page_keys(job, template, pid)
         run = runs[-1]
@@ -180,8 +187,8 @@ def _walk(job: Job, template: Template, start: str, pages: list[str],
                 runs.append(run)
             else:
                 marks[pid] = GroupMark("benzer", detail, False)
-        if pid in removed:  # staff said "same document here": the mark stays as it is
-            marks[pid] = job.group_marks[pid]
+        if pid in removed and not (start == "aralik" and pid == pages[0]):
+            marks[pid] = job.group_marks[pid]  # staff said "same document here": it stays
         run.add(pid, keys)
     return _fold_single_pages(runs, marks)
 

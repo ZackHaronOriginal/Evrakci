@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QInputDialog
 from test_kontrol_a import _window as kontrol_window
 from test_sablon_window import _window as sablon_window
 
-from evrakci.pipeline.job import GroupMark
+from evrakci.pipeline.job import UNCERTAIN_REASONS, GroupMark
 from evrakci.pipeline.select import Criterion, evaluate
 from evrakci.pipeline.templates.store import TemplateStore
 from evrakci.ui.kontrol_dialogs import SelectDialog
@@ -222,10 +222,10 @@ def test_the_kesim_row_counts_and_selects_the_marked_pages(qtbot, tmp_path):
     assert name.replace("\u00a0", " ") == "Benzer değer, 1 sayfa"
     assert dialog.kesim_count.text().endswith("3\u00a0sayfa")
     assert dialog.criterion().params == {
-        "reasons": ["karisik", "benzer", "tek_sayfa", "okunamadi"]}
+        "reasons": ["karisik", "benzer", "tek_sayfa", "okunamadi", "aralik"]}
     dialog.kesim_boxes["karisik"].setChecked(False)
     dialog.kesim_boxes["tek_sayfa"].setChecked(False)
-    assert dialog.criterion().params == {"reasons": ["benzer", "okunamadi"]}
+    assert dialog.criterion().params == {"reasons": ["benzer", "okunamadi", "aralik"]}
     assert dialog._counts["kesim"].text() == "2"
     window.kontrol.select_matching(dialog.criterion())
     assert sorted(window.kontrol._chosen_ids()) == ["a/2", "a/5"]
@@ -246,3 +246,12 @@ def test_the_kesim_row_says_hic_yok_without_marks(qtbot, tmp_path):
     dialog = SelectDialog(job, 1, (), "belge")
     qtbot.addWidget(dialog)
     assert dialog._counts["kesim"].text() == "Hiç yok"
+
+
+def test_every_uncertain_reason_has_a_turkish_word():
+    from evrakci.ui import kontrol_paint
+
+    assert set(SelectDialog.KESIM_WORDS) == set(UNCERTAIN_REASONS)
+    assert set(UNCERTAIN_REASONS) <= set(kontrol_paint.MARK_WORDS)
+    word = "Aralık sınırı"
+    assert SelectDialog.KESIM_WORDS["aralik"] == kontrol_paint.MARK_WORDS["aralik"] == word

@@ -78,8 +78,14 @@ group. For page *p*, compare each readable key with the group's leading value fo
 Then one cleanup pass: a group of **one page** whose neighbours on both sides have the same leading keys is folded
 back (no cut) and marked `tek_sayfa` (uncertain): one misread page in a run.
 
-**Uncertain** = `karisik`, `benzer`, `tek_sayfa`, `okunamadi`. Uncertain marks never stop anything; they make the
-document "Kontrol" (§8).
+A range that begins inside an existing document (a `--sayfalar` chunk, a selection) starts its first group with
+**`aralik`** (range edge, uncertain): the plan cuts there without knowing the pages before it. Applied, it is a
+machine cut `GroupMark("aralik", "Aralık burada başlıyor", cut=True)`, never a staff `elle` cut, so a later plan over
+more pages recomputes it. Read a large job in chunks, then make one final plan over the whole job (the readings are
+kept, so that pass reads nothing again).
+
+**Uncertain** = `karisik`, `benzer`, `tek_sayfa`, `okunamadi`, `aralik`. Uncertain marks never stop anything; they
+make the document "Kontrol" (§8).
 
 ## 6. Vote
 
@@ -110,7 +116,7 @@ evrakci is disa-aktar   <iş> --cikti KLASÖR        (unchanged)
   "variables": {"<key>": {"name": "Ticaret_Sicil_No", "group_key": true}},
   "pages": [{"page": "b12/0", "position": 12, "file": "tarama_0012.pdf",
              "values": {"<key>": {"text": "123456", "confidence": 0.93, "flagged": false}}}],
-  "groups": [{"number": 1, "pages": ["b1/0", "b2/0"], "start": "start|qr|manual|filter|degisti|karisik",
+  "groups": [{"number": 1, "pages": ["b1/0", "b2/0"], "start": "start|qr|manual|filter|degisti|karisik|aralik",
               "marks": [{"page": "b2/0", "reason": "benzer", "detail": "Ticaret_Sicil_No: 123456 / 123458"}],
               "values": {"<key>": {"value": "123456", "voted": "123456", "support": 2, "of": 2, "flagged": false}},
               "name": "123456 - ÖRNEK LTD. ŞTİ."}]
@@ -179,3 +185,5 @@ of them is needed for CLI parity here, because uncertain cuts reach Dışa Aktar
 4. Folder input reads the top folder only; sort by creation time, falling back to modification time on Linux.
 5. Pages with no readable key stay in the current run (an attachment page with no header belongs to the run).
 6. Vote ties are flagged for review, never decided silently.
+7. A plan whose range begins inside a document cuts there as an uncertain machine cut (`aralik`, "Aralık sınırı"),
+   not a staff cut; a later plan over the whole job recomputes it.

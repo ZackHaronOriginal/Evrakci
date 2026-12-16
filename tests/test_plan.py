@@ -1,0 +1,291 @@
+import copy
+import json
+
+import pytest
+from fakes import job_from_kinds
+
+from evrakci.pipeline.cuts import compute_documents, current_values, cut_kinds
+from evrakci.pipeline.job import GroupMark, job_state, job_to_dict
+from evrakci.pipeline.plan import (
+    PlanError,
+    apply_plan,
+    build_plan,
+    read_plan,
+    summary_text,
+    write_plan,
+)
+from evrakci.pipeline.review import store_reading
+from evrakci.pipeline.templates.model import Template, template_revision
+from evrakci.pipeline.templates.values import SectionReading, VariableValue
+
+
+def make_template():
+    template = Template("t1", "Deneme")
+    template.add_variable("VKN", required=True)
+    template.set_group_key("VKN", True)
+    template.add_variable("Ünvan")
+    template.set_pattern("{VKN} - {Ünvan}")
+    return template
+
+
+def val(text, confidence=0.9):
+    return VariableValue(text, confidence, 0, False, "", (SectionReading(0, text, confidence),))
+
+
+def make_job(texts, kinds=None, titles=None):
+    template = make_template()
+    job = job_from_kinds({"a": kinds or "p" * len(texts)})
+    key, title = (v.key for v in template.variables)
+    for pid, text in zip(job.ordered_page_ids(), texts, strict=True):
+        if text is None:
+            continue
+        job.page_values[pid] = {key: val(text), title: val((titles or {}).get(text, "X"))}
+    return job, template
+
+
+def plan_of(job, template):
+    ids = job.ordered_page_ids()
+    return build_plan(job, template, ids, {b.id: b.file_name for b in job.batches})
+
+
+def roundtrip(plan, tmp_path):
+    write_plan(plan, tmp_path / "plan.json")
+    return read_plan(tmp_path / "plan.json")
+
+
+def shape(job):
+    return [[p.split("/")[1] for p in d.page_ids] for d in compute_documents(job)]
+
+
+def test_build_shape():
+    job, template = make_job(["AAAA"] * 2 + ["BBBB"] * 2)
+    plan = plan_of(job, template)
+    assert plan["format"] == "evrakci-plan" and plan["version"] == 1
+    assert plan["job_id"] == job.id
+    assert plan["template"] == {
+        "id": "t1", "name": "Deneme", "revision": template_revision(template)}
+    assert [g["pages"] for g in plan["groups"]] == [["a/0", "a/1"], ["a/2", "a/3"]]
+    assert [g["start"] for g in plan["groups"]] == ["start", "degisti"]
+    assert plan["pages"][1]["file"] == "a.pdf" and plan["pages"][1]["position"] == 2
+    key = template.variables[0].key
+    assert plan["variables"][key] == {"name": "VKN", "group_key": True}
+    assert plan["groups"][0]["values"][key] == {
+        "value": "AAAA", "voted": "AAAA", "support": 2, "of": 2, "flagged": False}
+    assert plan["groups"][0]["name"] == "AAAA - X"
+    assert plan["pages"][0]["values"][key]["text"] == "AAAA"
+
+
+def test_summary_text():
+    job, template = make_job(["AAAA", "AAAA", "AAAB", "AAAA"])
+    plan = plan_of(job, template)
+    assert summary_text(plan) == f"{len(plan['groups'])} belge, 1 belirsiz kesim"
+
+
+def test_write_read_utf8(tmp_path):
+    job, template = make_job(["AAAA", "BBBB"], titles={"AAAA": "ÖRNEK ŞTİ", "BBBB": "Y"})
+    plan = plan_of(job, template)
+    path = tmp_path / "plan.json"
+    write_plan(plan, path)
+    assert "ÖRNEK ŞTİ" in path.read_text(encoding="utf-8")
+    assert read_plan(path) == plan
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_read_plan_refuses_bad_files(tmp_path):
+    path = tmp_path / "p.json"
+    path.write_text("not json", encoding="utf-8")
+    with pytest.raises(PlanError):
+        read_plan(path)
+    path.write_text(json.dumps({"format": "other", "version": 1}), encoding="utf-8")
+    with pytest.raises(PlanError):
+        read_plan(path)
+    path.write_text(json.dumps({"format": "evrakci-plan", "version": 2}), encoding="utf-8")
+    with pytest.raises(PlanError):
+        read_plan(path)
+    with pytest.raises(PlanError):
+        read_plan(tmp_path / "missing.json")
+
+
+def test_apply_roundtrip(tmp_path):
+    job, template = make_job(["AAAA"] * 3 + ["BBBB"] * 2)
+    plan = roundtrip(plan_of(job, template), tmp_path)
+    result = apply_plan(job, template, plan)
+    assert shape(job) == [["0", "1", "2"], ["3", "4"]]
+    assert (result.documents, result.uncertain, result.edited_values) == (2, 0, 0)
+    key = template.variables[0].key
+    docs = compute_documents(job)
+    assert current_values(job, docs[1])[key].value == "BBBB"
+    assert not current_values(job, docs[1])[key].edited
+    assert cut_kinds(job)[docs[1].page_ids[0]] == "deger"
+    assert job.group_marks["a/3"] == GroupMark("degisti", job.group_marks["a/3"].detail, True)
+    assert job.templates and job.templates[-1].template_id == "t1"
+
+
+def test_apply_keeps_uncertain_marks(tmp_path):
+    job, template = make_job(["AAAA", "AAAA", "AAAB", "AAAA"])
+    plan = roundtrip(plan_of(job, template), tmp_path)
+    result = apply_plan(job, template, plan)
+    assert shape(job) == [["0", "1", "2", "3"]]
+    assert result.uncertain == 1
+    assert job.group_marks["a/2"].reason == "benzer" and not job.group_marks["a/2"].cut
+
+
+def test_hand_moved_boundary():
+    job, template = make_job(["AAAA"] * 3 + ["BBBB"] * 3)
+    plan = plan_of(job, template)
+    plan["groups"][0]["pages"].pop()
+    plan["groups"][1]["pages"].insert(0, "a/2")
+    plan["groups"][1]["start"] = "degisti"
+    apply_plan(job, template, plan)
+    assert shape(job) == [["0", "1"], ["2", "3", "4", "5"]]
+    assert job.group_marks["a/2"].cut and job.group_marks["a/2"].reason == "degisti"
+    assert "a/3" not in job.group_marks or not job.group_marks["a/3"].cut
+
+
+def test_hand_split_gets_elle_mark():
+    job, template = make_job(["AAAA"] * 4)
+    plan = plan_of(job, template)
+    group = plan["groups"][0]
+    second = copy.deepcopy(group)
+    group["pages"], second["pages"] = ["a/0", "a/1"], ["a/2", "a/3"]
+    second["start"] = "start"
+    plan["groups"].append(second)
+    apply_plan(job, template, plan)
+    assert shape(job) == [["0", "1"], ["2", "3"]]
+    assert job.group_marks["a/2"] == GroupMark("elle", "", True)
+
+
+def test_edited_value_wins():
+    job, template = make_job(["AAAA", "AAAA", "BBBB"])
+    plan = plan_of(job, template)
+    key = template.variables[0].key
+    plan["groups"][0]["values"][key]["value"] = "Z"
+    result = apply_plan(job, template, plan)
+    assert result.edited_values == 1
+    doc = compute_documents(job)[0]
+    stored = current_values(job, doc)[key]
+    assert stored.value == "Z" and stored.edited and stored.confidence == 1.0
+    store_reading(job, doc, "t1", {key: val("AAAA")}, template_revision(template))
+    assert current_values(job, doc)[key].value == "Z"
+
+
+def test_stale_voted_text_stored_as_edited():
+    job, template = make_job(["AAAA", "AAAA", "BBBB"])
+    plan = plan_of(job, template)
+    key = template.variables[0].key
+    for pid in ("a/0", "a/1"):
+        job.page_values[pid][key] = val("CCCC")  # a re-read changed what the vote would say
+    apply_plan(job, template, plan)
+    stored = current_values(job, compute_documents(job)[0])[key]
+    assert stored.value == "AAAA" and stored.edited
+
+
+def test_existing_manual_cut_is_a_group_start():
+    job, template = make_job(["AAAA"] * 4)
+    job.manual_cuts.add("a/2")
+    plan = plan_of(job, template)
+    assert [g["start"] for g in plan["groups"]] == ["start", "manual"]
+    apply_plan(job, template, plan)
+    assert shape(job) == [["0", "1"], ["2", "3"]]
+    assert "a/2" not in job.group_marks
+
+
+def test_staff_cut_survives_reapply():
+    job, template = make_job(["AAAA"] * 4)
+    job.add_cut("a/2")
+    job.group_marks["a/2"] = GroupMark("elle", "", True)
+    job.manual_cuts.discard("a/2")
+    plan = plan_of(job, template)
+    apply_plan(job, template, plan)
+    assert job.group_marks["a/2"] == GroupMark("elle", "", True)
+    assert shape(job) == [["0", "1"], ["2", "3"]]
+
+
+def test_reapply_replaces_machine_marks():
+    job, template = make_job(["AAAA", "AAAA", "BBBB", "BBBB"])
+    apply_plan(job, template, plan_of(job, template))
+    job.page_values["a/2"] = copy.deepcopy(job.page_values["a/0"])
+    job.page_values["a/3"] = copy.deepcopy(job.page_values["a/0"])
+    apply_plan(job, template, plan_of(job, template))
+    assert shape(job) == [["0", "1", "2", "3"]]
+    assert not any(m.cut for m in job.group_marks.values())
+
+
+def test_partial_range_leaves_the_rest():
+    job, template = make_job(["AAAA", "AAAA", "BBBB", "BBBB", "CCCC", "CCCC"])
+    ids = job.ordered_page_ids()
+    plan = build_plan(job, template, ids[2:], {})
+    apply_plan(job, template, plan)
+    assert shape(job) == [["0", "1"], ["2", "3"], ["4", "5"]]  # the range's start is a cut
+
+
+def refusal_cases():
+    def format_(plan, job, template):
+        plan["format"] = "x"
+
+    def version(plan, job, template):
+        plan["version"] = 2
+
+    def other_job(plan, job, template):
+        plan["job_id"] = "other"
+
+    def state(plan, job, template):
+        job.manual_cuts.add("a/1")
+
+    def gap(plan, job, template):
+        plan["groups"][1]["pages"].remove("a/2")
+
+    def overlap(plan, job, template):
+        plan["groups"][1]["pages"].insert(0, "a/1")
+
+    def unknown(plan, job, template):
+        plan["groups"][1]["pages"][-1] = "zz/9"
+        plan["pages"][-1]["page"] = "zz/9"
+
+    def order(plan, job, template):
+        plan["groups"][0]["pages"].reverse()
+
+    def filtered(plan, job, template):
+        job.apply_filter(["a/0", "a/1"], 2)
+        plan["job_state"] = job_state(job)
+
+    def other_template(plan, job, template):
+        template.id = "t2"
+
+    def revision(plan, job, template):
+        plan["template"]["revision"] = "old"
+
+    def merged_over_cut(plan, job, template):
+        job.manual_cuts.add("a/1")
+        plan["job_state"] = job_state(job)
+
+    def bad_mark_page(plan, job, template):
+        plan["groups"][0]["marks"] = [{"page": "zz/1", "reason": "benzer", "detail": ""}]
+
+    def broken(plan, job, template):
+        del plan["groups"][0]["pages"]
+
+    return [format_, version, other_job, state, gap, overlap, unknown, order, filtered,
+            other_template, revision, merged_over_cut, bad_mark_page, broken]
+
+
+@pytest.mark.parametrize("break_it", refusal_cases(), ids=lambda f: f.__name__)
+def test_refusals_leave_job_unchanged(break_it):
+    job, template = make_job(["AAAA"] * 2 + ["BBBB"] * 2)
+    plan = plan_of(job, template)
+    # "state": the plan is made, then the job is edited
+    break_it(plan, job, template)
+    before = json.dumps(job_to_dict(job), sort_keys=True, default=str)
+    with pytest.raises(PlanError) as error:
+        apply_plan(job, template, plan)
+    assert str(error.value).endswith(".") and "\n" not in str(error.value)
+    assert json.dumps(job_to_dict(job), sort_keys=True, default=str) == before
+    assert not job.group_marks
+
+
+def test_plan_over_deleted_page_is_fine():
+    job, template = make_job(["AAAA", "AAAA", "AAAA", "BBBB"])
+    job.deleted.add("a/1")
+    plan = plan_of(job, template)
+    apply_plan(job, template, plan)
+    assert shape(job) == [["0", "2"], ["3"]]

@@ -145,7 +145,9 @@ evrakci is disa-aktar   <iş> --cikti KLASÖR        (unchanged)
   pages; no "her N sayfa" filter on those pages [default: refuse, ask to remove it first]. Then it applies the
   template to the pages, writes the cuts as **`Job.group_marks`**, and stores the voted values on the documents.
   Every refusal is one Turkish sentence.
-- `job_state` gains nothing new: page values are not edits.
+- `job_state` gains nothing new: page values are not edits. Nor are they in the window's undo steps
+  (`job.edit_snapshot`): undo and redo keep the page readings as they are (as they keep page sizes), so an undo
+  past a read never drops hours of reading, and a step stays small. The saved job file still holds them.
 
 `Job.group_marks: dict[pid, GroupMark(reason, detail, cut: bool)]`, additive. `_split` cuts before a mark with
 `cut=True` exactly like a manual cut, with kind **`"deger"`**. `Job.add_cut` / `remove_cut` treat a mark cut as a

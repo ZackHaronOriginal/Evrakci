@@ -292,6 +292,19 @@ def carry_page_sizes(source: Job, target: Job) -> int:
                                      for pid, info in source.pages.items() if info.has_size})
 
 
+def edit_snapshot(job: Job) -> dict:
+    """The job as a dict for an undo step: everything but the page readings of content grouping
+    (`page_values`, `page_value_sources`). Those are machine data, can be large (hours of
+    reading), and an undo must never drop them; `carry_page_readings` puts them back."""
+    return job_to_dict(replace(job, page_values={}, page_value_sources={}))
+
+
+def carry_page_readings(source: Job, target: Job) -> None:
+    """Give `target` (a job restored from an undo step) the page readings `source` has now."""
+    target.page_values = source.page_values
+    target.page_value_sources = source.page_value_sources
+
+
 # What the machine fills in, not the person: page sizes, ink and separator guesses, read errors
 # and where a value was read from. A window filling them later is not an edit.
 _NOT_EDITED = ("pages", "read_errors", "value_sources", "page_values", "page_value_sources")

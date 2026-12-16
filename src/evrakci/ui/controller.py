@@ -13,7 +13,9 @@ from evrakci.pipeline.cuts import Document, compute_documents, cut_kinds
 from evrakci.pipeline.job import (
     Job,
     apply_page_sizes,
+    carry_page_readings,
     carry_page_sizes,
+    edit_snapshot,
     job_from_dict,
     job_to_dict,
 )
@@ -41,7 +43,8 @@ def _turkish(error: Exception) -> str:
 
 
 class _Snapshot(QUndoCommand):
-    """An applied edit, stored as the whole job before and after it."""
+    """An applied edit, stored as the whole job before and after it, without the page readings
+    (`edit_snapshot`: machine data, kept as they are by every restore)."""
 
     MERGE_ID = 7101  # steps of one group that follow each other become one (a read in batches)
 
@@ -278,18 +281,20 @@ class JobController(QObject):
         if self.frozen:
             self.status.emit(FROZEN_REASON)
             return False
-        before = job_to_dict(self.job)
+        before = edit_snapshot(self.job)
+        readings = dict(self.job.page_values), dict(self.job.page_value_sources)
         try:
             change(self.job)
         except (ValueError, KeyError, IndexError) as error:
             self._restore(before, notify=False)  # a half-applied change never stays
+            self.job.page_values, self.job.page_value_sources = readings
             self.status.emit(_turkish(error))
             return False
-        after = job_to_dict(self.job)
+        after = edit_snapshot(self.job)
         if after == before:
             return True
         self.undo_stack.push(_Snapshot(self, text, before, after, merge))
-        self._changed(after)
+        self._changed()  # the saved file keeps the page readings the snapshots leave out
         return True
 
     def fill_page_sizes(self, sizes: dict[str, tuple[float, float]]) -> int:
@@ -303,12 +308,14 @@ class JobController(QObject):
         return filled
 
     def _restore(self, data: dict, notify: bool = True) -> None:
+        """Back (or forward) to an undo step's job. What the machine filled in since stays: page
+        sizes read later, and the page readings (never in a step)."""
         restored = job_from_dict(data)
-        if carry_page_sizes(self.job, restored):  # the step is older than the sizes read later
-            data = job_to_dict(restored)
+        carry_page_sizes(self.job, restored)
+        carry_page_readings(self.job, restored)
         self.job.__dict__.update(restored.__dict__)  # views keep the same Job object
         if notify:
-            self._changed(data)
+            self._changed()
 
     def _changed(self, snapshot: dict | None = None) -> None:
         """The job changed: views refresh and a snapshot goes to the saver (never written here).

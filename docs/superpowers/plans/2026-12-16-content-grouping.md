@@ -29,20 +29,23 @@
 
 ## Safer defaults (owner to confirm)
 
-Where the request left a choice open, the safer option was taken. The full rationale is in spec §12; each line is binding for the tasks below.
+Where the request left a choice open, the safer option was taken. Items 1–12 are spec §12, word for word; item 13 was added while building. Each line is binding for the tasks below.
 
-1. A key that differs while another key agrees **cuts** and is flagged `karisik`: a wrong split is easier to undo than two firms merged.
-2. Benzerlik payı (tolerance) defaults to 1 character: a 1-character difference is treated as a misread, so no cut is made, but the page is flagged `benzer`. Range 0–5, per template.
-3. `plan-uygula` refuses a plan if the job changed since `plan-olustur`, if the template id or revision differs, or if an "her N sayfa" filter covers the plan's pages.
-4. CLI `--klasor` reads the top folder only. The window's "Klasör ekle" stays recursive, as before. `--sirala` defaults to `olusturma` (creation time; modification time on Linux), with natural name order on ties. PDF arguments together with `--klasor` are refused.
-5. A page with no readable key stays in the current run (flagged `okunamadi`).
-6. Vote ties are flagged for review, never decided silently. An empty comparison key never wins a vote.
-7. Staff marks win over the machine: `elle` is always a boundary, `kaldirildi` never cuts, machine marks are recomputed.
-8. A range that begins inside a document gets an uncertain machine cut (`aralik`). The recommended workflow is to read in chunks, then make one final plan over the whole job.
-9. A page that fails to read is recorded and skipped, and the next run retries it.
-10. Page readings are machine data: undo steps leave them out and undo/redo keep them. Rotating a page drops its reading.
-11. In a plan file, only a typed value change counts as a staff correction. A voted value whose vote changed by apply time waits, flagged.
-12. `plan-olustur` refuses, before reading anything, a template with no grouping key, a missing `--cikti` folder, or a range under an "her N sayfa" filter.
+1. A key that differs while another key agrees **cuts** (flagged), rather than merging.
+2. Tolerance 1 character for "probably a misread".
+3. A changed job refuses an old plan; a plan over an "her N sayfa" filter is refused.
+4. Folder input reads the top folder only; sort by creation time, falling back to modification time on Linux.
+5. Pages with no readable key stay in the current run (an attachment page with no header belongs to the run).
+6. Vote ties are flagged for review, never decided silently.
+7. A plan whose range begins inside a document cuts there as an uncertain machine cut (`aralik`, "Aralık sınırı"),
+   not a staff cut; a later plan over the whole job recomputes it.
+8. A page that fails to read is stored unreadable and retried by the next run; the run goes on.
+9. A plan value left as voted, whose vote changed by apply time, waits flagged (suggestion = the planned text);
+   only a typed change is a staff correction.
+10. Page readings are machine data: undo steps leave them out and undo/redo keep them (the job file keeps them).
+11. Rotating a page drops its page reading; the next grouping read reads it again.
+12. `plan-olustur` refuses a template without a grouping key, a range under an "her N sayfa" filter and a missing
+    output folder before it reads anything.
 13. No existing keyboard shortcut changes: "Değere göre böl…" gets no access key.
 
 ---

@@ -93,6 +93,7 @@ def summary_text(plan: dict) -> str:
 
 
 def write_plan(plan: dict, path: Path) -> None:
+    path = Path(path)
     text = json.dumps(plan, ensure_ascii=False, indent=1)
     temporary = path.with_name(path.name + ".tmp")
     try:
@@ -223,7 +224,11 @@ def apply_plan(job: Job, template: Template, plan: dict) -> ApplyResult:
     nothing."""
     groups = _checked_groups(job, template, plan)
     marks = _group_marks(job, groups)
-    values = {tuple(pages): _group_values(template, job, pages, group) for pages, group in groups}
+    try:
+        values = {tuple(pages): _group_values(template, job, pages, group)
+                  for pages, group in groups}
+    except (KeyError, TypeError, AttributeError) as error:
+        raise PlanError("Plan dosyası bozuk veya eksik.") from error
     plan_pages = [p for pages, _ in groups for p in pages]
     job.apply_template(plan_pages, template.id)
     job.set_group_marks(plan_pages, marks)

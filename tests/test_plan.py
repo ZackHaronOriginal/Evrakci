@@ -1,4 +1,5 @@
 import copy
+import dataclasses
 import json
 
 import pytest
@@ -265,7 +266,23 @@ def refusal_cases():
     def broken(plan, job, template):
         del plan["groups"][0]["pages"]
 
-    return [format_, version, other_job, state, gap, overlap, unknown, order, filtered,
+    def bad_values(plan, job, template):
+        key = template.variables[0].key
+        del plan["groups"][0]["values"][key]["voted"]
+
+    def values_not_dict(plan, job, template):
+        plan["groups"][0]["values"] = ["x"]
+
+    def deleted_page(plan, job, template):
+        job.deleted.add("a/1")
+        plan["job_state"] = job_state(job)
+
+    def separator_page(plan, job, template):
+        job.pages["a/1"] = dataclasses.replace(job.pages["a/1"], is_separator=True)
+        plan["job_state"] = job_state(job)
+
+    return [bad_values, values_not_dict, deleted_page, separator_page,
+            format_, version, other_job, state, gap, overlap, unknown, order, filtered,
             other_template, revision, merged_over_cut, bad_mark_page, broken]
 
 

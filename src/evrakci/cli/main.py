@@ -13,6 +13,7 @@ from evrakci.cli import jobs, ocr, templates
 from evrakci.cli.errors import UserError
 from evrakci.pipeline.analyze import BatchError
 from evrakci.pipeline.ocr.engine import EngineUnavailable
+from evrakci.pipeline.plan import PlanError
 from evrakci.pipeline.separator import make_separator_pdf
 from evrakci.pipeline.settings import (
     Settings,
@@ -115,7 +116,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         return args.handler(args, store)
     except (UserError, BatchError, JobFileError, EngineUnavailable, SettingsError,
-            TemplateError) as error:
+            TemplateError, PlanError) as error:
         jobs.finish_progress_line()
         print(str(error), file=sys.stderr)
         return 2

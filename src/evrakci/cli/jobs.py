@@ -25,12 +25,29 @@ from evrakci.pipeline.exporting import (
     may_delete_after_export,
     plan_names,
 )
-from evrakci.pipeline.job import Job, apply_page_sizes, job_to_dict, parse_page_id, repeated_files
+from evrakci.pipeline.inputs import ORDERS, sorted_pdfs
+from evrakci.pipeline.job import (
+    UNCERTAIN_REASONS,
+    Job,
+    apply_page_sizes,
+    job_to_dict,
+    parse_page_id,
+    repeated_files,
+)
 from evrakci.pipeline.ocr.engine import EngineUnavailable
 from evrakci.pipeline.ocr.tesseract import default_engine, default_tessdata
 from evrakci.pipeline.ocr.textlayer import add_text_layer
+from evrakci.pipeline.plan import (
+    PlanError,
+    apply_plan,
+    build_plan,
+    read_plan,
+    summary_text,
+    write_plan,
+)
 from evrakci.pipeline.render import render_page
 from evrakci.pipeline.review import needs_reading, store_reading
+from evrakci.pipeline.runs import read_pages
 from evrakci.pipeline.select import (
     FARKLI_BY,
     FARKLI_REFERENCE,
@@ -104,12 +121,30 @@ def apply_retention(store: JobStore) -> None:
             print(f"Saklama süresi doldu, silindi: {job_id}", file=sys.stderr)
 
 
+def input_pdfs(args: argparse.Namespace) -> list[Path]:
+    """The PDFs named on the command line, or those of `--klasor` in `--sirala` order."""
+    named = [args.pdf] if isinstance(args.pdf, Path) else list(args.pdf or [])
+    if named and args.klasor:
+        raise UserError("Ya PDF dosyaları ya da --klasor verin, ikisi birden değil.")
+    if not args.klasor:
+        if not named:
+            raise UserError("PDF dosyaları ya da --klasor verin.")
+        return named
+    if not args.klasor.is_dir():
+        raise UserError(f"Klasör bulunamadı: {args.klasor}")
+    files = sorted_pdfs(args.klasor, args.sirala)
+    if not files:
+        raise UserError(f"Klasörde PDF yok: {args.klasor}")
+    return files
+
+
 def create(args: argparse.Namespace, store: JobStore) -> int:
     apply_retention(store)
-    for name in repeated_files([], [Path(p).name for p in args.pdf]):
+    pdfs = input_pdfs(args)
+    for name in repeated_files([], [Path(p).name for p in pdfs]):
         print(f"{name} zaten ekli.", file=sys.stderr)
     readable, failed = [], []
-    for path in args.pdf:  # one broken file never spoils the others (as in the window)
+    for path in pdfs:  # one broken file never spoils the others (as in the window)
         try:
             count_pages(Path(path))
         except BatchError as error:
@@ -138,10 +173,32 @@ def list_jobs(args: argparse.Namespace, store: JobStore) -> int:
 
 def add(args: argparse.Namespace, store: JobStore) -> int:
     job = load_job(store, args.id)
-    for name in repeated_files((b.file_name for b in job.batches), [Path(args.pdf).name]):
+    pdfs = input_pdfs(args)
+    for name in repeated_files((b.file_name for b in job.batches), [Path(p).name for p in pdfs]):
         print(f"{name} zaten ekli.", file=sys.stderr)  # a warning: the file is still added
-    batch = store.add_batch(job, args.pdf)
-    print(f"{batch.id} eklendi ({batch.page_count} sayfa)")
+    if not args.klasor:
+        batch = store.add_batch(job, pdfs[0])
+        print(f"{batch.id} eklendi ({batch.page_count} sayfa)")
+        return 0
+    added, failed = [], []
+    try:
+        for path in pdfs:  # one save at the end: job.json is not rewritten per file
+            try:
+                prepared = store.prepare_batch(job, path, progress=_progress)
+            except (BatchError, OSError) as error:
+                failed.append(str(error))
+                continue
+            job.attach_batch(prepared.batch, prepared.pages)
+            added.append(prepared.batch)
+    finally:
+        if added:
+            store.save(job)
+    for line in failed:
+        print(line, file=sys.stderr)
+    if not added:
+        raise BatchError("\n".join(failed))
+    for batch in added:
+        print(f"{batch.id} eklendi ({batch.page_count} sayfa)")
     return 0
 
 
@@ -315,6 +372,8 @@ def select_pages(args: argparse.Namespace, store: JobStore) -> int:
         if args.sablon:
             return select_saved(args, store, _guven_criterion(args))
         return select_guven(args, job)
+    elif args.olcut == "kesim":
+        params = {"reasons": list(dict.fromkeys(args.neden))} if args.neden else {}
     elif args.olcut == "farkli":
         # An older job: read the missing sizes in memory, for this count only. The file is not
         # written, so a window that has the job open is never overwritten.
@@ -595,6 +654,77 @@ def read_values(args: argparse.Namespace, store: JobStore) -> int:
     return 0
 
 
+PLAN_CHUNK = 25  # pages read between two saves
+
+
+def make_plan(args: argparse.Namespace, store: JobStore) -> int:
+    """`is plan-olustur`: read the pages, propose the documents, write the plan file."""
+    from evrakci.cli.templates import load_template, template_store
+
+    job = load_job(store, args.id)
+    template = load_template(template_store(args), args.sablon)
+    engine = default_engine()
+    reason = engine.available()
+    if reason:
+        raise UserError(reason)
+    page_ids = [pid for d in compute_documents(job) for pid in d.page_ids]
+    if args.sayfalar:
+        start, end = parse_range(args.sayfalar)
+        page_ids = [pid for pid in page_ids if start <= job.position_of(pid) <= end]
+    if not page_ids:
+        raise UserError("Okunacak sayfa yok.")
+    files = store.batch_files(job)
+
+    def page_image(pid: str):
+        batch_id, index = parse_page_id(pid)
+        return render_page(files[batch_id], index, job.rotations.get(pid, 0))
+
+    total = len(page_ids)
+    try:
+        for base in range(0, total, PLAN_CHUNK):
+            def progress(done: int, _of: int, base: int = base) -> None:
+                print(f"\rOkunuyor: {base + done}/{total} sayfa", end="", file=sys.stderr,
+                      flush=True)
+
+            try:
+                read_pages(job, template, page_ids[base:base + PLAN_CHUNK], page_image, engine,
+                           progress=progress)
+            except (OSError, pdfium.PdfiumError) as error:
+                raise UserError(f"Sayfa okunamadı: {error}") from error
+            store.save(job)
+        print(file=sys.stderr)
+    except KeyboardInterrupt:
+        store.save(job)
+        print("\nDurduruldu. Okunan sayfalar saklandı; aynı komutu yeniden çalıştırarak "
+              "kaldığı yerden sürdürebilirsiniz.", file=sys.stderr)
+        return 130
+    finally:
+        store.save(job)
+    plan = build_plan(job, template, page_ids, {b.id: b.file_name for b in job.batches})
+    write_plan(plan, args.cikti)
+    print(summary_text(plan))
+    print(f"Plan yazıldı: {args.cikti}")
+    return 0
+
+
+def apply_plan_file(args: argparse.Namespace, store: JobStore) -> int:
+    """`is plan-uygula`: apply a plan file to the job with the template the plan names."""
+    from evrakci.cli.templates import load_template, template_store
+
+    job = load_job(store, args.id)
+    plan = read_plan(args.plan)
+    try:
+        template_id = plan["template"]["id"]
+    except (KeyError, TypeError):
+        raise PlanError("Plan dosyası bozuk veya eksik.") from None
+    template = load_template(template_store(args), str(template_id))
+    result = apply_plan(job, template, plan)
+    store.save(job)
+    print(f"{result.documents} belge, {result.uncertain} belirsiz kesim, "
+          f"{result.edited_values} düzenlenmiş değer")
+    return 0
+
+
 def _load_cached(args, template_id: str, templates: dict) -> Template | str:
     """The template, or a Turkish reason it cannot be used; loaded once per run."""
     from evrakci.cli.templates import template_store
@@ -760,13 +890,21 @@ def remove_batch(args: argparse.Namespace, store: JobStore) -> int:
     return 0
 
 
+def add_folder_options(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--klasor", type=Path, metavar="KLASOR",
+                   help="PDF'ler yerine bir klasördeki bütün PDF'ler (--sirala sırasıyla)")
+    p.add_argument("--sirala", choices=ORDERS, default=ORDERS[0],
+                   help="--klasor sırası: olusturma (varsayılan), degistirme, ad")
+
+
 def add_commands(commands: argparse._SubParsersAction) -> None:
     job_parser = commands.add_parser("is", help="iş oluşturur, gösterir ve düzenler")
     job_commands = job_parser.add_subparsers(dest="is_komutu", required=True, metavar="KOMUT")
 
     p = job_commands.add_parser("olustur", help="taranmış PDF'lerden yeni iş oluşturur")
     p.add_argument("ad", help="işin adı")
-    p.add_argument("pdf", type=Path, nargs="+", help="taranmış PDF'ler, tarama sırasıyla")
+    p.add_argument("pdf", type=Path, nargs="*", help="taranmış PDF'ler, tarama sırasıyla")
+    add_folder_options(p)
     p.set_defaults(handler=create)
 
     p = job_commands.add_parser("listele", help="kayıtlı işleri listeler")
@@ -774,7 +912,8 @@ def add_commands(commands: argparse._SubParsersAction) -> None:
 
     p = job_commands.add_parser("ekle", help="işe yeni taranmış PDF ekler")
     p.add_argument("id", help="iş numarası")
-    p.add_argument("pdf", type=Path, help="eklenecek PDF")
+    p.add_argument("pdf", type=Path, nargs="?", help="eklenecek PDF")
+    add_folder_options(p)
     p.set_defaults(handler=add)
 
     p = job_commands.add_parser("parti-tasi", help="bir partinin sırasını değiştirir")
@@ -839,6 +978,11 @@ def add_commands(commands: argparse._SubParsersAction) -> None:
     q.add_argument("--sayfalar", choices=("deger", "belge"), default="deger",
                    help="Sayfalar: deger (Değerin sayfası), belge (Belgenin bütün sayfaları)")
     q.set_defaults(handler=select_pages)
+
+    q = criteria.add_parser("kesim", help="Belirsiz kesimler")
+    q.add_argument("--neden", action="append", choices=list(UNCERTAIN_REASONS), metavar="NEDEN",
+                   help="Belirsiz kesimler: " + ", ".join(UNCERTAIN_REASONS))
+    q.set_defaults(handler=select_pages, sil=False)
 
     p = job_commands.add_parser("kes", help="bir sayfanın önüne kesim ekler veya kaldırır")
     p.add_argument("id", help="iş numarası")
@@ -917,3 +1061,17 @@ def add_commands(commands: argparse._SubParsersAction) -> None:
         help="Adları karşılaştır",
     )
     p.set_defaults(handler=export)
+
+    p = job_commands.add_parser(
+        "plan-olustur", help="sayfaları okuyup içeriğe göre belge planı yazar (işi değiştirmez)")
+    p.add_argument("id", help="iş numarası")
+    p.add_argument("--sablon", required=True, metavar="SABLON", help="şablon numarası")
+    p.add_argument("--sayfalar", metavar="BAS-SON", help="yalnızca bu sayfalar, örn. 1-40")
+    p.add_argument("--cikti", type=Path, required=True, metavar="PLAN.json",
+                   help="yazılacak plan dosyası")
+    p.set_defaults(handler=make_plan)
+
+    p = job_commands.add_parser("plan-uygula", help="plan dosyasını işe uygular")
+    p.add_argument("id", help="iş numarası")
+    p.add_argument("plan", type=Path, metavar="PLAN.json", help="plan dosyası")
+    p.set_defaults(handler=apply_plan_file)

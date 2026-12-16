@@ -9,7 +9,7 @@ from __future__ import annotations
 import unicodedata
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from statistics import mean
 
 from PIL import Image
@@ -122,12 +122,19 @@ def _page_keys(job: Job, template: Template, pid: str) -> dict[str, tuple[str, s
 def _segments(job: Job, page_ids: Sequence[str]) -> list[tuple[str, list[str]]]:
     """Pages of the range cut at the existing documents: [(what started it, page ids)]."""
     wanted = set(page_ids)
+    # Marks made by an earlier grouping are replaced, so they are not boundaries; staff's are.
+    staff = {pid: mark for pid, mark in job.group_marks.items()
+             if mark.reason in ("elle", "kaldirildi")}
+    job = replace(job, group_marks=staff)
     kinds = cut_kinds(job)
     segments = []
     for document in compute_documents(job):
         pages = [pid for pid in document.page_ids if pid in wanted]
         if pages:
-            segments.append((kinds.get(pages[0], "start"), pages))
+            kind = kinds.get(pages[0], "start")
+            if kind == "deger":
+                kind = "elle"  # only staff's marks are left, so a value start is staff's cut
+            segments.append((kind, pages))
     return segments
 
 
@@ -135,6 +142,7 @@ def _walk(job: Job, template: Template, start: str, pages: list[str],
           marks: dict[str, GroupMark]) -> list[_Run]:
     names = {v.key: v.name for v in template.group_keys()}
     runs = [_Run(start)]
+    removed = {pid for pid, mark in job.group_marks.items() if mark.reason == "kaldirildi"}
     for pid in pages:
         keys = _page_keys(job, template, pid)
         run = runs[-1]
@@ -154,13 +162,15 @@ def _walk(job: Job, template: Template, start: str, pages: list[str],
                 f"{names[var]}: {run.raw[(var, run.leading(var))]} / {keys[var][1]}"
                 for var in beyond + within
             )
-            if beyond:
+            if beyond and pid not in removed:
                 reason = "karisik" if equal else "degisti"
                 marks[pid] = GroupMark(reason, detail, True)
                 run = _Run(reason)
                 runs.append(run)
             else:
                 marks[pid] = GroupMark("benzer", detail, False)
+        if pid in removed:  # staff said "same document here": the mark stays as it is
+            marks[pid] = job.group_marks[pid]
         run.add(pid, keys)
     return _fold_single_pages(runs, marks)
 

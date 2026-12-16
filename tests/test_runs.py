@@ -324,3 +324,33 @@ def test_read_pages_should_stop():
     n = read_pages(job, template, job.ordered_page_ids(), blank, engine,
                    should_stop=lambda: engine.calls >= 2)
     assert n == 2 and "a/2" not in job.page_values
+
+
+# staff decisions and old machine marks
+
+def test_old_machine_mark_is_not_a_boundary():
+    template = make_template()
+    job = job_with(["AAA"] * 4, template)
+    job.group_marks["a/2"] = GroupMark("degisti", "VKN: AAA / BBB", True)
+    job.group_marks["a/3"] = GroupMark("benzer", "", False)
+    groups = groups_of(job, template)
+    assert shape(groups) == [["0", "1", "2", "3"]]
+    assert groups[0].marks == {}
+
+
+def test_elle_mark_is_a_hard_boundary():
+    template = make_template()
+    job = job_with(["AAA"] * 4, template)
+    job.group_marks["a/2"] = GroupMark("elle", "", True)
+    groups = groups_of(job, template)
+    assert shape(groups) == [["0", "1"], ["2", "3"]]
+    assert groups[1].start == "elle"
+
+
+def test_kaldirildi_page_never_cuts():
+    template = make_template()
+    job = job_with(["AAA", "AAA", "BBB", "BBB"], template)
+    job.group_marks["a/2"] = GroupMark("kaldirildi", "x", False)
+    groups = groups_of(job, template)
+    assert shape(groups) == [["0", "1", "2", "3"]]
+    assert groups[0].marks["a/2"] == GroupMark("kaldirildi", "x", False)

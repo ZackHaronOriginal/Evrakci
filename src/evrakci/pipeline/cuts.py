@@ -112,7 +112,8 @@ def compute_documents(job: Job) -> list[Document]:
 def cut_kinds(job: Job) -> dict[str, str]:
     """What starts each document, keyed by its first page id.
 
-    "qr" (a separator page), "manual" (a manual cut), "filter" (a filter group or
+    "qr" (a separator page), "manual" (a manual cut), "deger" (a cut from content grouping, see
+    `Job.group_marks`), "filter" (a filter group or
     the edge of a filtered range) or "start" (the first document).
     """
     return {document.page_ids[0]: kind for document, kind in _split(job)}
@@ -122,7 +123,7 @@ def _split(job: Job) -> list[tuple[Document, str]]:
     """Cut the job into documents, each with what started it.
 
     - A QR page cuts (unless its cut was removed) and never reaches the output.
-    - A manual cut cuts before its page.
+    - A manual cut, or a group mark with `cut`, cuts before its page.
     - Inside a filter, every N pages is one document. Counting restarts after any
       cut, and a shorter last group is flagged "leftover".
     - Elsewhere, everything between two cuts is one document.
@@ -155,23 +156,26 @@ def _split(job: Job) -> list[tuple[Document, str]]:
         reason = next_reason
         current.clear()
 
-    # A manual cut on a page that is left out still cuts before the next kept page.
-    cut_pending = False
+    # A cut on a page that is left out still cuts before the next kept page; manual wins as kind.
+    cut_pending = ""
     for pid in job.ordered_page_ids():
-        cut_pending = cut_pending or pid in job.manual_cuts
+        if pid in job.manual_cuts:
+            cut_pending = "manual"
+        elif not cut_pending and (mark := job.group_marks.get(pid)) is not None and mark.cut:
+            cut_pending = "deger"
         if pid in job.deleted:
             continue
         info = job.pages[pid]
         if info.is_separator:
             if pid not in job.removed_cuts:
                 close("qr")
-            cut_pending = False
+            cut_pending = ""
             continue
         if job.drop_empty and info.is_empty and pid not in job.restored:
             continue
         if cut_pending:
-            close("manual")
-            cut_pending = False
+            close(cut_pending)
+            cut_pending = ""
         application = filter_of.get(pid)
         if application is not current_filter:
             close("filter")

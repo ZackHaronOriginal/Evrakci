@@ -88,7 +88,8 @@ def batch_edits(job: Job, batch_id: str) -> int:
     batch = job.get_batch(batch_id)
     gone = {page_id(batch.id, i) for i in range(batch.page_count)}
     keyed = (job.deleted, job.restored, job.manual_cuts, job.removed_cuts, job.rotations,
-             job.values, job.read_errors, job.value_sources)
+             job.values, job.read_errors, job.value_sources, job.group_marks, job.page_values,
+             job.page_value_sources)
     count = sum(len(set(edits) & gone) for edits in keyed)
     count += sum(len(f.page_ids & gone) for f in job.filters)
     count += sum(len(t.page_ids & gone) for t in job.templates)

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 
 from evrakci.pipeline.analyze import PageInfo
@@ -58,6 +58,20 @@ class ValueSource:
     revision: str = ""  # template_revision() when read; "" for jobs saved before it existed
 
 
+# Why a page was marked uncertain by content grouping (GroupMark.reason); the other reasons are
+# "elle" (staff added the cut) and "kaldirildi" (staff removed it).
+UNCERTAIN_REASONS = ("karisik", "benzer", "tek_sayfa", "okunamadi")
+
+
+@dataclass(frozen=True)
+class GroupMark:
+    """What content grouping decided about a page: why it is uncertain, and whether it cuts."""
+
+    reason: str
+    detail: str = ""
+    cut: bool = False
+
+
 @dataclass(frozen=True)
 class LastExport:
     """The last export of the job (additive field: format stays 2, old files read as None)."""
@@ -100,6 +114,11 @@ class Job:
     values: dict[str, dict[str, VariableValue]] = field(default_factory=dict)
     read_errors: dict[str, str] = field(default_factory=dict)
     value_sources: dict[str, ValueSource] = field(default_factory=dict)
+    # Content grouping: values read per page (with the template id and revision they came from),
+    # and the cuts and uncertain marks it decided, all keyed by page id.
+    page_values: dict[str, dict[str, VariableValue]] = field(default_factory=dict)
+    page_value_sources: dict[str, tuple[str, str]] = field(default_factory=dict)
+    group_marks: dict[str, GroupMark] = field(default_factory=dict)
     last_export: LastExport | None = None
 
     def ordered_page_ids(self) -> list[str]:
@@ -155,9 +174,23 @@ class Job:
         else:
             self.rotations.pop(pid, None)
 
+    def set_group_marks(self, page_ids: Iterable[str], marks: Mapping[str, GroupMark]) -> None:
+        """Replace the marks on `page_ids` with `marks` (a new plan over the same pages)."""
+        for pid in page_ids:
+            self.group_marks.pop(self._check(pid), None)
+        for pid, mark in marks.items():
+            self.group_marks[self._check(pid)] = mark
+
     def add_cut(self, pid: str) -> None:
         """Add a cut before `pid`. Raises ValueError if one is already there."""
-        if self.pages[self._check(pid)].is_separator:
+        mark = self.group_marks.get(self._check(pid))
+        if mark is not None and not mark.cut and not self.pages[pid].is_separator:
+            if pid in self.manual_cuts:
+                raise ValueError(f"cut already at {pid}")
+            self.group_marks[pid] = GroupMark("elle", mark.detail, True)
+        elif mark is not None and mark.cut:
+            raise ValueError(f"cut already at {pid}")
+        elif self.pages[self._check(pid)].is_separator:
             if pid not in self.removed_cuts:
                 raise ValueError(f"QR page {pid} already cuts")
             self.removed_cuts.discard(pid)
@@ -167,9 +200,18 @@ class Job:
             self.manual_cuts.add(pid)
 
     def remove_cut(self, pid: str) -> None:
+        """Remove the cut before `pid` (a manual one and a value cut on it go together)."""
+        mark = self.group_marks.get(pid)
+        removed = False
         if pid in self.manual_cuts:
             self.manual_cuts.discard(pid)
-        elif self.pages[self._check(pid)].is_separator and pid not in self.removed_cuts:
+            removed = True
+        if mark is not None and mark.cut:
+            self.group_marks[pid] = GroupMark("kaldirildi", mark.detail, False)
+            removed = True
+        if removed:
+            return
+        if self.pages[self._check(pid)].is_separator and pid not in self.removed_cuts:
             self.removed_cuts.add(pid)
         else:
             raise ValueError(f"no cut at {pid}")
@@ -198,6 +240,9 @@ class Job:
             self.values.pop(pid, None)
             self.read_errors.pop(pid, None)
             self.value_sources.pop(pid, None)
+            self.page_values.pop(pid, None)
+            self.page_value_sources.pop(pid, None)
+            self.group_marks.pop(pid, None)
 
     def attach_batch(self, batch: Batch, pages: list[PageInfo]) -> None:
         """Add an analyzed batch (see JobStore.prepare_batch) at the end."""
@@ -248,15 +293,17 @@ def carry_page_sizes(source: Job, target: Job) -> int:
 
 # What the machine fills in, not the person: page sizes, ink and separator guesses, read errors
 # and where a value was read from. A window filling them later is not an edit.
-_NOT_EDITED = ("pages", "read_errors", "value_sources")
+_NOT_EDITED = ("pages", "read_errors", "value_sources", "page_values", "page_value_sources")
 
 
 def job_state(job: Job) -> str:
     """A fingerprint of what the person edits: files, deleted and restored pages, rotations, cuts,
-    filters, templates, values and the name. Two jobs with the same text were edited the same, so
-    a changed text means the job was edited. Page sizes, read errors and value sources are left
-    out: a window filling them later is not an edit. Used to tell whether the last export still
-    describes the job (print subtitle) and whether retention may delete it (Q-33)."""
+    filters, templates, values, group marks and the name. Two jobs with the same text were edited
+    the same, so a changed text means the job was edited. Page sizes, read errors, value sources
+    and per-page values are left out: a window filling them later is not an edit. Group marks are
+    only in the text when there are any, so jobs without them keep the fingerprint they had.
+    Used to tell whether the last export still describes the job (print subtitle) and whether
+    retention may delete it (Q-33)."""
     data = {key: value for key, value in _job_dict(job).items() if key not in _NOT_EDITED}
     text = json.dumps(data, sort_keys=True, ensure_ascii=False, default=str)
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
@@ -281,6 +328,26 @@ def job_to_dict(job: Job) -> dict:
 
 
 def _job_dict(job: Job) -> dict:
+    data = _base_job_dict(job)
+    if job.page_values:  # the grouping fields are omitted when empty: old files stay as they were
+        data["page_values"] = {
+            pid: {name: _value_to_dict(value) for name, value in values.items()}
+            for pid, values in job.page_values.items()
+        }
+    if job.page_value_sources:
+        data["page_value_sources"] = {
+            pid: [template_id, revision]
+            for pid, (template_id, revision) in job.page_value_sources.items()
+        }
+    if job.group_marks:
+        data["group_marks"] = {
+            pid: {"reason": m.reason, "detail": m.detail, "cut": m.cut}
+            for pid, m in job.group_marks.items()
+        }
+    return data
+
+
+def _base_job_dict(job: Job) -> dict:
     return {
         "version": JOB_FORMAT_VERSION,
         "id": job.id,
@@ -379,6 +446,17 @@ def job_from_dict(data: dict) -> Job:
         value_sources={
             pid: ValueSource(tuple(s["page_ids"]), s["template_id"], s.get("revision", ""))
             for pid, s in data.get("value_sources", {}).items()
+        },
+        page_values={
+            pid: {name: _value_from_dict(v) for name, v in values.items()}
+            for pid, values in data.get("page_values", {}).items()
+        },
+        page_value_sources={
+            pid: (str(s[0]), str(s[1])) for pid, s in data.get("page_value_sources", {}).items()
+        },
+        group_marks={
+            pid: GroupMark(str(m["reason"]), str(m.get("detail", "")), bool(m.get("cut", False)))
+            for pid, m in data.get("group_marks", {}).items()
         },
         last_export=_last_export_from_dict(data.get("last_export")),
     )

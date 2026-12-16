@@ -35,6 +35,7 @@ from evrakci.ui import icons, theme
 from evrakci.ui.card_scroll import CardScroll
 from evrakci.ui.chrome import ElidedLabel, make_icon
 from evrakci.ui.sablon_canvas import MIN_BOX_MM, NUDGE_MM, fmt_mm
+from evrakci.ui.sablon_grouping import GroupingDialog
 from evrakci.ui.sablon_parts import small_button_style
 from evrakci.ui.sablon_read import LEVELS, Shown
 
@@ -60,6 +61,7 @@ class InspectorState:
     shown: Shown | None = None
     busy: bool = False
     hint: str = ""  # shown instead of the cards' geometry when there is no box
+    group_key: bool = False  # the variable's "Gruplama anahtarı"
 
 
 class MmSpin(QDoubleSpinBox):
@@ -253,6 +255,7 @@ def _breakable(text: str, run: int = 12) -> str:
 class InspectorPanel(QWidget):
     name_edited = Signal(str)
     required_toggled = Signal(bool)
+    group_key_toggled = Signal(bool)
     page_edited = Signal(int)
     box_edited = Signal(tuple)  # x0, y0, x1, y1 in mm
     save_clicked = Signal()
@@ -297,12 +300,15 @@ class InspectorPanel(QWidget):
         self.card_scroll = CardScroll(scroll, self.save)
         self.name.editingFinished.connect(self._name_done)
         self.required.toggled.connect(self.required_toggled)
+        self.group_key.toggled.connect(self.group_key_toggled)
         self.page.valueChanged.connect(self.page_edited)
         for spin in self.spins:
             spin.valueChanged.connect(self._geometry_edited)
+        self.setTabOrder(self.grouping_button, self.more)
         self.setTabOrder(self.more, self.name)
         self.setTabOrder(self.name, self.required)
-        self.setTabOrder(self.required, self.page)
+        self.setTabOrder(self.required, self.group_key)
+        self.setTabOrder(self.group_key, self.page)
         previous: QWidget = self.page
         for spin in self.spins:
             self.setTabOrder(previous, spin)
@@ -351,7 +357,16 @@ class InspectorPanel(QWidget):
         self.more.setToolTip("Diğer")
         self.more.setAccessibleName("Kutu için diğer komutlar")
         self.more.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        # the template's grouping settings: a dialog, because the cards already fill the panel
+        self.grouping = GroupingDialog(self)
+        self.grouping_button = QPushButton("Gruplama…")
+        self.grouping_button.setProperty("sizeVariant", "sm")
+        self.grouping_button.setAccessibleName("Gruplama ayarları")
+        self.grouping_button.setToolTip("Şablonun gruplama ayarları: benzerlik payı ve eşdeğer "
+                                        "ifadeler")
+        self.grouping_button.clicked.connect(self.open_grouping)
         top.addWidget(self.top, 1)
+        top.addWidget(self.grouping_button)
         top.addWidget(self.more)
         col.addLayout(top)
         self.title = ElidedLabel("", 8)
@@ -381,7 +396,14 @@ class InspectorPanel(QWidget):
         self.name = QLineEdit()
         self.name.setAccessibleName("Değişken adı")
         name_label.setBuddy(self.name)
-        name.addWidget(name_label)
+        # beside the name, not a row of its own: the cards must fit 1366 x 768 without scrolling
+        self.group_key = QCheckBox("Gruplama anahtarı")
+        self.group_key.setAccessibleName("Gruplama anahtarı")
+        self.group_key.setToolTip("Bir sayfada bu değişkenin değeri değişirse yeni belge başlar.")
+        label_row = QHBoxLayout()
+        label_row.addWidget(name_label, 1)
+        label_row.addWidget(self.group_key)
+        name.addLayout(label_row)
         name.addWidget(self.name)
         card.addLayout(name)
         self.line_row = QWidget()
@@ -485,6 +507,11 @@ class InspectorPanel(QWidget):
         self.pattern.textEdited.connect(lambda _t: self.set_pattern_error(""))
         return group
 
+    def open_grouping(self) -> None:
+        self.grouping.set_error("")
+        self.grouping.exec()
+        self.grouping_button.setFocus(Qt.FocusReason.OtherFocusReason)
+
     def set_pattern_error(self, text: str) -> None:
         """The message at the field (what is wrong and how to mend it); gone at the next key."""
         self.pattern_error.setText(text)
@@ -536,12 +563,14 @@ class InspectorPanel(QWidget):
         self.title.setText(state.title)
         self.sub.setText(state.sub)
         self.sub.setVisible(bool(state.sub))
-        fields = (self.name, self.required, self.page, *self.spins)
+        fields = (self.name, self.required, self.group_key, self.page, *self.spins)
         for widget in fields:
             widget.blockSignals(True)
         if not keep_typing:
             self.name.setText(state.name)
         self.required.setChecked(state.required)
+        self.group_key.setChecked(state.group_key)
+        self.group_key.setVisible(has)
         self.page.setValue(state.page)
         self._set_geometry(state)
         for widget in fields:

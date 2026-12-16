@@ -40,6 +40,7 @@ from PySide6.QtWidgets import (
 from evrakci import __version__
 from evrakci.pipeline import export
 from evrakci.pipeline.analyze import BatchError, count_pages
+from evrakci.pipeline.inputs import sorted_pdfs
 from evrakci.pipeline.job import Job, job_from_dict, job_to_dict, page_id, repeated_files
 from evrakci.pipeline.store import JobStore
 from evrakci.ui import actions, theme
@@ -73,6 +74,9 @@ from evrakci.ui.yukle_table import BatchModel, BatchTable
 
 HEADER_KEY = "yukle/partiler"
 EMPTY_NAME_TEXT = "İş adı boş olamaz."
+# label, pipeline.inputs.ORDERS value; the first is the default
+SORT_CHOICES = (("Oluşturma tarihi", "olusturma"), ("Değiştirme tarihi", "degistirme"),
+                ("Dosya adı", "ad"))
 REPORT_EVERY = 0.1  # seconds between redraws of the progress while pages are read
 
 
@@ -622,20 +626,38 @@ class YukleScreen(QWidget):
             self.add_paths([Path(p) for p in paths])  # queues while a read runs (F-yukle-17)
 
     def choose_folder(self) -> None:
-        """Klasör ekle…: every PDF in a folder (and its subfolders)."""
+        """Klasör ekle…: the PDFs directly in a folder, in the order the user picks (the same
+        function as the CLI's --klasor); they then go the way added files do."""
         if self.loading():
             self.refused.emit(BUSY_REASON)
             return
         folder = QFileDialog.getExistingDirectory(self, "PDF klasörü seçin", self._start_folder())
-        if folder:
-            prefs = getattr(self.window_, "prefs", None)
-            if prefs is not None:
-                prefs.add_recent_folder(folder)
-            self.add_paths([Path(folder)])
+        if not folder:
+            return
+        labels = [label for label, _order in SORT_CHOICES]
+        label, ok = QInputDialog.getItem(self, "Klasör ekle", "Sıralama:", labels, 0, False)
+        if not ok:
+            return
+        order = dict(SORT_CHOICES)[label]
+        try:
+            pdfs = sorted_pdfs(Path(folder), order)
+        except OSError:
+            self._tell("Klasör okunamadı. Klasörün açık olduğundan emin olup yeniden deneyin.",
+                       "kontrol")
+            return
+        prefs = getattr(self.window_, "prefs", None)
+        if prefs is not None:
+            prefs.add_recent_folder(folder)
+        if not pdfs:
+            self._tell("Bu klasörde PDF yok. Yalnızca klasörün kendisindeki PDF dosyaları "
+                       "eklenir.", "kontrol")
+            return
+        self.add_paths(pdfs, name=Path(folder).name)
 
-    def add_paths(self, paths: list[Path]) -> None:
+    def add_paths(self, paths: list[Path], name: str = "") -> None:
         """Files and folders from a drop or a dialog: the PDFs among them become a new job (no
-        job open) or batches at the end of the open one."""
+        job open; `name` names it, else the folder or the first file does) or batches at the end
+        of the open one."""
         if self.loading():  # a job is opening: no new job or batch until it is here
             self.refused.emit(BUSY_REASON)
             return
@@ -652,8 +674,9 @@ class YukleScreen(QWidget):
             self._tell(f"{len(pdfs)} dosya sıraya alındı; okuma bitince eklenir.", "info")
             return
         if self._controller is None:
-            only = paths[0] if len(paths) == 1 else pdfs[0]
-            name = only.name if only.is_dir() else only.stem
+            if not name:
+                only = paths[0] if len(paths) == 1 else pdfs[0]
+                name = only.name if only.is_dir() else only.stem
             self.create_job(pdfs, name)
         else:
             self.add_batches(pdfs)

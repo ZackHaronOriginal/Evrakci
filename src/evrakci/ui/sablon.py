@@ -243,6 +243,10 @@ class SablonScreen(LiveReads, Syncing, WeakExamples, TemplateFiles, QWidget):
         side = self.side
         side.name_edited.connect(self._name_edited)
         side.required_toggled.connect(self._required_toggled)
+        side.group_key_toggled.connect(self._group_key_toggled)
+        side.grouping.tolerance_edited.connect(self._tolerance_edited)
+        side.grouping.equivalent_added.connect(self._equivalent_added)
+        side.grouping.equivalent_removed.connect(self._equivalent_removed)
         side.page_edited.connect(self._page_edited)
         side.box_edited.connect(self._box_edited)
         side.save_clicked.connect(self.save)
@@ -579,6 +583,35 @@ class SablonScreen(LiveReads, Syncing, WeakExamples, TemplateFiles, QWidget):
         if self.variable_name:
             name = self.variable_name
             self._edit("Zorunlu", lambda t: t.set_required(name, value))
+
+    def _group_key_toggled(self, value: bool) -> None:
+        if self.variable_name:
+            name = self.variable_name
+            self._edit("Gruplama anahtarı", lambda t: t.set_group_key(name, value))
+
+    def _tolerance_edited(self, value: int) -> None:
+        if self.template is not None and value != self.template.group_tolerance:
+            if not self._edit("Benzerlik payı", lambda t: t.set_group_tolerance(value)):
+                self._grouping_error()
+                self._sync_inspector()
+
+    def _equivalent_added(self, find: str, replace: str) -> None:
+        if self.template is None:
+            return
+        if self._edit("Eşdeğer ifade ekle", lambda t: t.add_equivalent(find, replace)):
+            self.side.grouping.clear_entry()
+        else:
+            self._grouping_error()
+
+    def _grouping_error(self) -> None:
+        """The refusal goes into the grouping dialog, which hides the screen's own message."""
+        self.side.grouping.set_error(self.message.text())
+        self.message.setText("")
+
+    def _equivalent_removed(self, index: int) -> None:
+        if self.template is not None \
+                and not self._edit("Eşdeğer ifadeyi kaldır", lambda t: t.remove_equivalent(index)):
+            self._grouping_error()
 
     def _name_edited(self, text: str) -> None:
         name = self.variable_name

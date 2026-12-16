@@ -1,0 +1,160 @@
+"""The grouping settings of a template in Şablonlar: "Benzerlik payı" and "Eşdeğer ifadeler".
+
+They live in a small dialog opened from the inspector (the inspector's cards already fill the
+panel at 1366 x 768). Like the inspector this dialog never edits the template: it shows what it
+is given and reports edits through signals; the screen applies them through the template's
+methods and its own save and undo path, and shows the result back with `show_values`.
+"""
+
+from __future__ import annotations
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
+    QDialog,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QSpinBox,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from evrakci.pipeline.templates.model import MAX_GROUP_TOLERANCE
+from evrakci.ui import theme
+
+LIST_ROWS = 4  # rows the equivalents list shows before it scrolls
+
+
+class GroupingDialog(QDialog):
+    tolerance_edited = Signal(int)
+    equivalent_added = Signal(str, str)  # find, replace
+    equivalent_removed = Signal(int)  # index in the template's list
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        m = theme.manager()
+        self.setWindowTitle("Gruplama ayarları")
+        self.setAccessibleName("Gruplama ayarları")
+        card = QVBoxLayout(self)
+        card.setContentsMargins(*(m.size("s6"),) * 4)
+        card.setSpacing(m.size("s3"))
+        self.setMinimumWidth(m.size("s8") * 12)
+
+        tolerance = QHBoxLayout()
+        tolerance.setSpacing(m.size("s2"))
+        self.tolerance_key = QLabel("Benzerlik payı")
+        self.tolerance_key.setProperty("textRole", "caption")
+        self.tolerance_key.setProperty("kind", "inspector-value")
+        self.tolerance_key.setWordWrap(True)
+        self.tolerance = QSpinBox()
+        self.tolerance.setRange(0, MAX_GROUP_TOLERANCE)
+        self.tolerance.setKeyboardTracking(False)
+        self.tolerance.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.tolerance.setAccessibleName("Benzerlik payı")
+        self.tolerance.setToolTip("Anahtar değerler en çok bu kadar karakter farklıysa aynı "
+                                  "sayılır (yanlış okuma olabilir) ve işaretlenir.")
+        self.tolerance.setFixedWidth(64)
+        self.tolerance_key.setBuddy(self.tolerance)
+        tolerance.addWidget(self.tolerance_key, 1)
+        tolerance.addWidget(self.tolerance)
+        card.addLayout(tolerance)
+
+        self.list_key = QLabel("Eşdeğer ifadeler")
+        self.list_key.setProperty("textRole", "caption")
+        self.list_key.setProperty("kind", "inspector-value")
+        card.addWidget(self.list_key)
+        self.list = QTreeWidget()
+        self.list.setColumnCount(2)
+        self.list.setHeaderLabels(["Bul", "Yerine"])
+        self.list.setRootIsDecorated(False)
+        self.list.setUniformRowHeights(True)
+        self.list.setAccessibleName("Eşdeğer ifadeler")
+        self.list.setToolTip("Karşılaştırmadan önce uygulanır; saklanan değer değişmez.")
+        self.list_key.setBuddy(self.list)
+        self.list.setFixedHeight(m.size("row-h") * (LIST_ROWS + 1))
+        card.addWidget(self.list)
+
+        entry = QHBoxLayout()
+        entry.setSpacing(m.size("s2"))
+        self.find = QLineEdit()
+        self.find.setPlaceholderText("Bul")
+        self.find.setAccessibleName("Aranacak ifade")
+        self.replace = QLineEdit()
+        self.replace.setPlaceholderText("Yerine")
+        self.replace.setAccessibleName("Yerine yazılacak ifade")
+        entry.addWidget(self.find, 1)
+        entry.addWidget(self.replace, 1)
+        card.addLayout(entry)
+        buttons = QHBoxLayout()
+        buttons.setSpacing(m.size("s2"))
+        self.add = QPushButton("Ekle")
+        self.add.setAccessibleName("Eşdeğer ifade ekle")
+        self.remove = QPushButton("Kaldır")
+        self.remove.setAccessibleName("Seçili eşdeğer ifadeyi kaldır")
+        self.remove.setEnabled(False)
+        buttons.addWidget(self.add)
+        buttons.addWidget(self.remove)
+        buttons.addStretch(1)
+        card.addLayout(buttons)
+        self.error = QLabel()
+        self.error.setWordWrap(True)
+        self.error.setProperty("state", "bad")
+        self.error.setAccessibleName("Gruplama ayarları hatası")
+        self.error.hide()
+        card.addWidget(self.error)
+        close_row = QHBoxLayout()
+        close_row.addStretch(1)
+        self.close_button = QPushButton("Kapat")
+        self.close_button.setDefault(False)
+        self.close_button.setAutoDefault(False)
+        self.close_button.clicked.connect(self.accept)
+        close_row.addWidget(self.close_button)
+        card.addLayout(close_row)
+        self.find.textEdited.connect(lambda _t: self.set_error(""))
+        self.replace.textEdited.connect(lambda _t: self.set_error(""))
+
+        self.tolerance.valueChanged.connect(self.tolerance_edited)
+        self.add.setAutoDefault(False)
+        self.remove.setAutoDefault(False)
+        self.add.clicked.connect(self._add)
+        self.find.returnPressed.connect(self._add)
+        self.replace.returnPressed.connect(self._add)
+        self.remove.clicked.connect(self._remove)
+        self.list.itemSelectionChanged.connect(
+            lambda: self.remove.setEnabled(bool(self.list.selectedItems())))
+
+    def show_values(self, tolerance: int, equivalents: list[tuple[str, str]]) -> None:
+        """Show the template's settings without reporting an edit; the typing fields stay."""
+        self.tolerance.blockSignals(True)
+        self.tolerance.setValue(tolerance)
+        self.tolerance.blockSignals(False)
+        chosen = self.list.indexOfTopLevelItem(self.list.currentItem()) \
+            if self.list.currentItem() is not None else -1
+        self.list.clear()
+        for find, replace in equivalents:
+            item = QTreeWidgetItem([find, replace or "—"])
+            item.setToolTip(1, "Boş: bu ifade silinir" if not replace else "")
+            self.list.addTopLevelItem(item)
+        if 0 <= chosen < self.list.topLevelItemCount():
+            self.list.setCurrentItem(self.list.topLevelItem(chosen))
+        self.remove.setEnabled(bool(self.list.selectedItems()))
+
+    def _add(self) -> None:
+        self.equivalent_added.emit(self.find.text(), self.replace.text())
+
+    def set_error(self, text: str) -> None:
+        """The message in the dialog (what is wrong and how to mend it); gone at the next key."""
+        self.error.setText(text)
+        self.error.setVisible(bool(text))
+
+    def clear_entry(self) -> None:
+        self.find.clear()
+        self.replace.clear()
+
+    def _remove(self) -> None:
+        item = self.list.currentItem()
+        if item is not None:
+            self.equivalent_removed.emit(self.list.indexOfTopLevelItem(item))

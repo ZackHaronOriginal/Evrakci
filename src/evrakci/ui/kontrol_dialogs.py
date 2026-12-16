@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
 )
 
 from evrakci.pipeline.analyze import EMPTY_INK_RATIO
-from evrakci.pipeline.job import Job
+from evrakci.pipeline.job import UNCERTAIN_REASONS, Job
 from evrakci.pipeline.select import (
     FARKLI_BY,
     GUVEN_CHECKS,
@@ -175,11 +175,14 @@ class SelectDialog(QDialog):
         ("bos", "Boş sayfalar", ""),
         ("guven", "Kontrol gerekenler", ""),
         ("farkli", "Farklı boyut veya yön", ""),
+        ("kesim", "Belirsiz kesimler", "İçeriğe göre bölmede emin olunamayan sayfalar"),
     )
     NOT_READ = "Değerler henüz okunmadı"
     INK_RANGE = (0.1, 5.0)  # percent
     INK_DEBOUNCE_MS = 80
     FARKLI_BOXES = (("boyut", "Boyut"), ("yon", "Yön"))
+    KESIM_WORDS = {"karisik": "Karışık anahtar", "benzer": "Benzer değer",
+                   "tek_sayfa": "Tek sayfa", "okunamadi": "Okunamadı"}  # by UNCERTAIN_REASONS
     FARKLI_REFERENCES = (("is", "Bütün iş"), ("belge", "Her belge"))
     MODES = (("replace", "Seçimi değiştir"), ("add", "Seçime ekle"),
              ("within", "Seçimle kesiştir"))
@@ -249,6 +252,7 @@ class SelectDialog(QDialog):
         self._blank_parameters(right)
         self._guven_parameters(right)
         self._farkli_parameters(right)
+        self._kesim_parameters(right)
         right.addStretch(1)
 
         columns.addLayout(left, 1)
@@ -277,6 +281,7 @@ class SelectDialog(QDialog):
                  *(box for box in self._reason_boxes.values()),
                  self.pages_value, self.pages_document,
                  *self.farkli_boxes.values(), self.farkli_reference,
+                 *self.kesim_boxes.values(),
                  *self._mode_radios.values(), self.ok, cancel]
         for first, second in zip(chain, chain[1:], strict=False):
             QWidget.setTabOrder(first, second)
@@ -435,6 +440,46 @@ class SelectDialog(QDialog):
             col.addWidget(widget)
         self._farkli_texts()
 
+    def _kesim_parameters(self, col: QVBoxLayout) -> None:
+        """The parameter pane of "Belirsiz kesimler": a check box per reason (all on) with its
+        page count, and the live count."""
+        m = theme.manager()
+        every = evaluate(self._job, Criterion("kesim", {}))
+        self.kesim_boxes: dict[str, QCheckBox] = {}
+        widgets: list[QWidget] = []
+        for reason in UNCERTAIN_REASONS:
+            n = every.reasons.get(reason, 0)
+            word = self.KESIM_WORDS[reason]
+            box = QCheckBox(word)
+            box.setChecked(True)
+            box.setAccessibleName(f"{word}, {n}{NBSP}sayfa")
+            count = QLabel(f"{n}{NBSP}sayfa")
+            count.setFont(fonts.tabular(count.font()))
+            count.setProperty("textRole", "secondary")
+            row = QHBoxLayout()
+            row.setSpacing(m.size("s4"))
+            row.addWidget(box, 1)
+            row.addWidget(count)
+            col.addLayout(row)
+            box.toggled.connect(self._kesim_changed)
+            self.kesim_boxes[reason] = box
+            widgets += [box, count]
+        self.kesim_count = QLabel()
+        self.kesim_count.setFont(fonts.tabular(self.kesim_count.font()))
+        self.kesim_count.setWordWrap(True)
+        col.addWidget(self.kesim_count)
+        self.kesim_widgets = [*widgets, self.kesim_count]
+        self._kesim_texts()
+
+    def _kesim_texts(self) -> None:
+        match = evaluate(self._job, self.criterion("kesim"))
+        self.kesim_count.setText(f"{match.documents}{NBSP}belge, {match.count()}{NBSP}sayfa")
+
+    def _kesim_changed(self, *_args) -> None:
+        if hasattr(self, "kesim_count"):
+            self._kesim_texts()
+            self._refresh_counts()
+
     def _farkli_texts(self) -> None:
         match = evaluate(self._job, self.criterion("farkli"))
         self.farkli_count.setText(f"{match.count()}{NBSP}sayfa farklı görünüyor")
@@ -479,6 +524,9 @@ class SelectDialog(QDialog):
             return Criterion("farkli", {
                 "by": [name for name in FARKLI_BY if self.farkli_boxes[name].isChecked()],
                 "reference": self.farkli_reference.currentData()})
+        if kind == "kesim":
+            return Criterion("kesim", {
+                "reasons": [r for r in UNCERTAIN_REASONS if self.kesim_boxes[r].isChecked()]})
         return Criterion(kind, {"within": self.mode() == "within"})
 
     def count(self, kind: str) -> int:
@@ -522,6 +570,9 @@ class SelectDialog(QDialog):
             for widget in self.farkli_widgets:
                 widget.setVisible(name == "farkli")
             self.farkli_note.setVisible(bool(self._unknown) and name == "farkli")
+        if hasattr(self, "kesim_widgets"):
+            for widget in self.kesim_widgets:
+                widget.setVisible(name == "kesim")
         if hasattr(self, "guven_widgets"):
             on = name == "guven"
             for widget in (*self.guven_widgets, *self._guven_rows):

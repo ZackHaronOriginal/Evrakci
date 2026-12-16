@@ -36,7 +36,7 @@ def _has_hidden_characters(text: str) -> bool:
     return any(unicodedata.category(c).startswith("C") for c in text)
 
 
-def _turkish_upper(text: str) -> str:
+def turkish_upper(text: str) -> str:
     return text.replace("i", "İ").replace("ı", "I").upper()
 
 
@@ -274,7 +274,7 @@ class Template:
         find, replace = _nfc(find).strip(), _nfc(replace).strip()
         if not find:
             raise TemplateError("Aranacak ifade boş olamaz.")
-        if any(_turkish_upper(find) == _turkish_upper(old) for old, _ in self.equivalents):
+        if any(turkish_upper(find) == turkish_upper(old) for old, _ in self.equivalents):
             raise TemplateError(f"Bu ifade için bir eşdeğer zaten var: {find}")
         self.equivalents.append((find, replace))
 

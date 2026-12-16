@@ -6,10 +6,11 @@ given); `propose_groups` and `vote` work on `Job.page_values` alone.
 
 from __future__ import annotations
 
+import dataclasses
 import unicodedata
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from statistics import mean
 
 from PIL import Image
@@ -125,7 +126,7 @@ def _segments(job: Job, page_ids: Sequence[str]) -> list[tuple[str, list[str]]]:
     # Marks made by an earlier grouping are replaced, so they are not boundaries; staff's are.
     staff = {pid: mark for pid, mark in job.group_marks.items()
              if mark.reason in ("elle", "kaldirildi")}
-    job = replace(job, group_marks=staff)
+    job = dataclasses.replace(job, group_marks=staff)
     kinds = cut_kinds(job)
     segments = []
     for document in compute_documents(job):

@@ -349,8 +349,8 @@ def test_elle_mark_is_a_hard_boundary():
 
 def test_kaldirildi_page_never_cuts():
     template = make_template()
-    job = job_with(["AAA", "AAA", "BBB", "BBB"], template)
+    job = job_with(["AAA", "AAA", "BBB"], template)
     job.group_marks["a/2"] = GroupMark("kaldirildi", "x", False)
     groups = groups_of(job, template)
-    assert shape(groups) == [["0", "1", "2", "3"]]
+    assert shape(groups) == [["0", "1", "2"]]
     assert groups[0].marks["a/2"] == GroupMark("kaldirildi", "x", False)

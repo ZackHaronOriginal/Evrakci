@@ -17,6 +17,8 @@ TEMPLATE_FORMAT = "evrakci-sablon"
 TEMPLATE_FORMAT_VERSION = 1
 DEFAULT_MIN_CONFIDENCE = 0.70
 MAX_SAVED_FILTERS = 20
+DEFAULT_GROUP_TOLERANCE = 1
+MAX_GROUP_TOLERANCE = 5
 
 _PLACEHOLDER = re.compile(r"\{([^{}]*)\}")
 
@@ -32,6 +34,10 @@ def _nfc(text: str) -> str:
 def _has_hidden_characters(text: str) -> bool:
     """Control, format, private-use or unassigned characters (Unicode category C*)."""
     return any(unicodedata.category(c).startswith("C") for c in text)
+
+
+def _turkish_upper(text: str) -> str:
+    return text.replace("i", "İ").replace("ı", "I").upper()
 
 
 def validate_name(name: str) -> str:
@@ -137,6 +143,7 @@ class Variable:
     sections: list[Section] = field(default_factory=list)
     required: bool = False
     key: str = field(default_factory=new_key)  # permanent; renaming changes only the name
+    group_key: bool = False  # a different value on a page starts a new document
 
 
 @dataclass
@@ -148,6 +155,9 @@ class Template:
     min_confidence: float = DEFAULT_MIN_CONFIDENCE
     keywords: list[str] = field(default_factory=list)  # reserved for template guessing later
     saved_filters: list[SavedFilter] = field(default_factory=list)  # chips of Kontrol (I-07)
+    # (find, replace) pairs applied before two values are compared, never to the stored value
+    equivalents: list[tuple[str, str]] = field(default_factory=list)
+    group_tolerance: int = DEFAULT_GROUP_TOLERANCE  # characters two key values may differ by
 
     def variable(self, name: str) -> Variable:
         name = _nfc(name).strip()
@@ -252,6 +262,34 @@ class Template:
         index = self.saved_filters.index(item)
         self.saved_filters[index] = SavedFilter(new, item.kind, dict(item.params))
 
+    def set_group_key(self, name: str, on: bool) -> None:
+        self.variable(name).group_key = bool(on)
+
+    def group_keys(self) -> list[Variable]:
+        return [v for v in self.variables if v.group_key]
+
+    def add_equivalent(self, find: str, replace: str) -> None:
+        if not isinstance(find, str) or not isinstance(replace, str):
+            raise TemplateError("Eşdeğer ifade metin olmalı.")
+        find, replace = _nfc(find).strip(), _nfc(replace).strip()
+        if not find:
+            raise TemplateError("Aranacak ifade boş olamaz.")
+        if any(_turkish_upper(find) == _turkish_upper(old) for old, _ in self.equivalents):
+            raise TemplateError(f"Bu ifade için bir eşdeğer zaten var: {find}")
+        self.equivalents.append((find, replace))
+
+    def remove_equivalent(self, index: int) -> None:
+        if not 0 <= index < len(self.equivalents):
+            raise TemplateError(f"Eşdeğer ifade yok: {index + 1}. sıra")
+        del self.equivalents[index]
+
+    def set_group_tolerance(self, value: int) -> None:
+        if (isinstance(value, bool) or not isinstance(value, int)
+                or not 0 <= value <= MAX_GROUP_TOLERANCE):
+            raise TemplateError(f"Benzerlik payı 0 ile {MAX_GROUP_TOLERANCE} arasında "
+                                "bir tam sayı olmalı.")
+        self.group_tolerance = value
+
     def set_min_confidence(self, value: float) -> None:
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise TemplateError("Güven eşiği bir sayı olmalı (örn. 0.7).")
@@ -273,7 +311,7 @@ def template_revision(template: Template) -> str:
 
 
 def template_to_dict(template: Template) -> dict:
-    return {
+    data = {
         "format": TEMPLATE_FORMAT,
         "version": TEMPLATE_FORMAT_VERSION,
         "id": template.id,
@@ -287,6 +325,7 @@ def template_to_dict(template: Template) -> dict:
                 "key": v.key,
                 "name": v.name,
                 "required": v.required,
+                **({"group_key": True} if v.group_key else {}),
                 "sections": [
                     {"page": s.page, "box_mm": list(s.box_mm), "example": s.example}
                     for s in v.sections
@@ -295,6 +334,11 @@ def template_to_dict(template: Template) -> dict:
             for v in template.variables
         ],
     }
+    if template.equivalents:
+        data["equivalents"] = [list(pair) for pair in template.equivalents]
+    if template.group_tolerance != DEFAULT_GROUP_TOLERANCE:
+        data["group_tolerance"] = template.group_tolerance
+    return data
 
 
 def template_from_dict(data: dict) -> Template:
@@ -333,6 +377,11 @@ def template_from_dict(data: dict) -> Template:
                 raise TemplateError("Şablon dosyası bozuk: zorunlu true veya false olmalı.")
             key = item.get("key") or stable_key(validate_name(item["name"]))
             variable = template.add_variable(item["name"], required, key=text(key, "anahtar"))
+            group_key = item.get("group_key", False)
+            if not isinstance(group_key, bool):
+                raise TemplateError(
+                    "Şablon dosyası bozuk: gruplama anahtarı true veya false olmalı.")
+            variable.group_key = group_key
             for s in items(item.get("sections", []), "bölümler"):
                 if not isinstance(s, dict):
                     raise TemplateError("Şablon dosyası bozuk: bölüm bir nesne olmalı.")
@@ -348,6 +397,11 @@ def template_from_dict(data: dict) -> Template:
                 raise TemplateError("Şablon dosyası bozuk: kayıtlı filtre bir nesne olmalı.")
             template.add_saved_filter(text(item["name"], "kayıtlı filtre adı"),
                                       text(item["kind"], "ölçüt türü"), item.get("params", {}))
+        for pair in items(data.get("equivalents", []), "eşdeğer ifadeler"):
+            if not isinstance(pair, list) or len(pair) != 2:
+                raise TemplateError("Şablon dosyası bozuk: eşdeğer ifade [aranan, yerine] olmalı.")
+            template.add_equivalent(text(pair[0], "eşdeğer ifade"), text(pair[1], "eşdeğer ifade"))
+        template.set_group_tolerance(data.get("group_tolerance", DEFAULT_GROUP_TOLERANCE))
     except (KeyError, TypeError) as error:
         raise TemplateError(f"Şablon dosyası eksik veya bozuk ({error}).") from error
     return template

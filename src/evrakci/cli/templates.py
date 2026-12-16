@@ -240,6 +240,54 @@ def list_saved_filters(args, _jobs) -> int:
     return 0
 
 
+def set_group_key(args, _jobs) -> int:
+    def change(t: Template) -> str:
+        t.set_group_key(args.ad, args.durum == "acik")
+        return f"{args.ad}: gruplama anahtarı {'açık' if args.durum == 'acik' else 'kapalı'}"
+
+    return _edit(args, change)
+
+
+def equivalents(args, _jobs) -> int:
+    action, values = args.islem, args.degerler
+    if action == "listele":
+        template = load_template(template_store(args), args.id)
+        if not template.equivalents:
+            print("Eşdeğer ifadeler: (yok)")
+        for number, (find, replace) in enumerate(template.equivalents, start=1):
+            print(f"{number}. {find} → {replace or '(boş)'}")
+        return 0
+    if action == "ekle":
+        if len(values) != 2:
+            raise UserError('Kullanım: esdeger SABLON ekle BUL DEGISTIR (boş için "")')
+
+        def change(t: Template) -> str:
+            t.add_equivalent(values[0], values[1])
+            find, replace = t.equivalents[-1]
+            return f"Eşdeğer ifade eklendi: {find} → {replace or '(boş)'}"
+    else:
+        try:
+            number = int(values[0]) if len(values) == 1 else None
+        except ValueError:
+            number = None
+        if number is None:
+            raise UserError("Kullanım: esdeger SABLON kaldir SIRA (1'den başlar)")
+
+        def change(t: Template) -> str:
+            t.remove_equivalent(number - 1)
+            return f"Eşdeğer ifade silindi: {number}. sıra"
+
+    return _edit(args, change)
+
+
+def set_group_tolerance(args, _jobs) -> int:
+    def change(t: Template) -> str:
+        t.set_group_tolerance(args.deger)
+        return f"Benzerlik payı: {args.deger}"
+
+    return _edit(args, change)
+
+
 def export(args, _jobs) -> int:
     store = template_store(args)
     load_template(store, args.id)
@@ -408,6 +456,29 @@ def add_commands(commands: argparse._SubParsersAction) -> None:
         (("filtre_adi",), {"metavar": "AD", "help": "Filtrenin adı"}),
     )
     command("filtreler", list_saved_filters, "Kayıtlı filtreler", tid)
+    command(
+        "anahtar",
+        set_group_key,
+        "değişkeni gruplama anahtarı yapar (değeri değişen sayfa yeni belge başlatır)",
+        tid,
+        var,
+        (("durum",), {"choices": ["acik", "kapali"]}),
+    )
+    command(
+        "esdeger",
+        equivalents,
+        "eşdeğer ifadeleri yönetir: ekle BUL DEGISTIR, kaldir SIRA, listele",
+        tid,
+        (("islem",), {"choices": ["ekle", "kaldir", "listele"]}),
+        (("degerler",), {"nargs": "*", "metavar": "DEGER"}),
+    )
+    command(
+        "benzerlik",
+        set_group_tolerance,
+        "benzerlik payını ayarlar (0-5 karakter)",
+        tid,
+        (("deger",), {"type": int}),
+    )
     command("disa-aktar", export, "şablonu dosyaya aktarır", tid, (("dosya",), {"type": Path}))
     command("ice-aktar", import_template, "şablonu dosyadan alır", (("dosya",), {"type": Path}))
     command(

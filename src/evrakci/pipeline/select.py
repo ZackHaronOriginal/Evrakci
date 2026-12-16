@@ -17,7 +17,11 @@ never match and blank pages already deleted are counted apart (`reasons["silinmi
 selected. The kind `guven` (params `levels`, `checks`, `pages`) gives the pages of documents
 that need a look, with a count per reason (see "Güven" below). The kind `farkli` (params `by`:
 `boyut` and / or `yon`, `reference`: `is` or `belge`) gives the pages whose size or orientation
-differs from the job's (or each document's) own majority (see "Farklı" below).
+differs from the job's (or each document's) own majority (see "Farklı" below). The kind `kesim`
+(param `reasons`, a subset of `job.UNCERTAIN_REASONS`, default all) gives the pages that content
+grouping marked as an uncertain cut, with a count per reason; the export check "belirsiz kesim"
+is the same thing seen per document, so Güven offers it as a reason too (its pages are the
+marked ones, or the whole document with `pages=belge`).
 """
 
 from __future__ import annotations
@@ -28,7 +32,7 @@ from dataclasses import dataclass, field
 from evrakci.pipeline.analyze import EMPTY_INK_RATIO
 from evrakci.pipeline.cuts import Document, compute_documents, current_values, document_template
 from evrakci.pipeline.export import plan_export
-from evrakci.pipeline.job import Job
+from evrakci.pipeline.job import UNCERTAIN_REASONS, Job
 from evrakci.pipeline.templates.model import Template
 from evrakci.pipeline.templates.values import box_section, value_level
 
@@ -226,13 +230,14 @@ def ink_range(job: Job, match: Match) -> tuple[float, float] | None:
 
 # Güven: "Kontrol gerekenler"
 GUVEN_LEVELS = ("kontrol", "okunamadi", "orta", "okunmadi")  # Emin is never a reason
-GUVEN_CHECKS = ("eksik sayfa", "karışık şablon")  # the export plan's own words
+GUVEN_CHECKS = ("eksik sayfa", "karışık şablon", "belirsiz kesim")  # the export plan's own words
 GUVEN_REASONS = (*GUVEN_LEVELS, *GUVEN_CHECKS)
 GUVEN_DEFAULT = ("kontrol", "okunamadi", "okunmadi", *GUVEN_CHECKS)  # Orta is off by default
 GUVEN_VALUES = ("kontrol", "okunamadi", "orta")  # counted in values; the rest in documents
 GUVEN_WORDS = {
     "kontrol": "Kontrol", "okunamadi": "Okunamadı", "orta": "Orta", "okunmadi": "Okunmadı",
     "eksik sayfa": "Eksik sayfa", "karışık şablon": "Karışık şablon",
+    "belirsiz kesim": "Belirsiz kesim",
 }
 GUVEN_PAGES = ("deger", "belge")
 
@@ -253,6 +258,11 @@ def value_page(template: Template | None, key: str, source: int | None, page_cou
 def reason_count_text(reason: str, count: int) -> str:
     """"4 değer" for a value reason, "2 belge" for the others."""
     return f"{count} {'değer' if reason in GUVEN_VALUES else 'belge'}"
+
+
+def _uncertain_reason(job: Job, pid: str) -> str | None:
+    mark = job.group_marks.get(pid)
+    return mark.reason if mark is not None and mark.reason in UNCERTAIN_REASONS else None
 
 
 def _check_reason(check: str) -> str | None:
@@ -280,6 +290,10 @@ def guven_findings(job: Job, templates: Mapping[str, Template | None]) -> list[F
             if reason is not None:
                 finding.counts[reason] = 1
                 finding.pages[reason] = {0}  # the document's first page
+                if reason == "belirsiz kesim":  # ... except here: the uncertain pages themselves
+                    finding.pages[reason] = {
+                        i for i, pid in enumerate(item.document.page_ids)
+                        if _uncertain_reason(job, pid)} or {0}
         template_id, _ = document_template(job, item.document)
         template = templates.get(template_id) if template_id is not None else None
         if template is not None:
@@ -302,8 +316,9 @@ def guven_findings(job: Job, templates: Mapping[str, Template | None]) -> list[F
 
 def values_read(job: Job) -> bool:
     """Whether any document with a template has read values (else Güven has nothing to say)."""
-    return any(current_values(job, document) is not None for document in _documents(job)
-               if document_template(job, document)[0] is not None)
+    return (any(_uncertain_reason(job, pid) for pid in job.group_marks)
+            or any(current_values(job, document) is not None for document in _documents(job)
+                   if document_template(job, document)[0] is not None))
 
 
 def guven_params(criterion: Criterion) -> tuple[tuple[str, ...], str]:
@@ -531,3 +546,20 @@ def _farkli(job: Job, criterion: Criterion, _templates: Mapping, _selection: fro
     chosen = set(found)
     touched = sum(1 for document in _documents(job) if chosen.intersection(document.page_ids))
     return Match(tuple(found), touched, {k: n for k, n in counts.items() if n})
+
+
+# Kesim: "Belirsiz kesimler"
+@kind("kesim")
+def _kesim(job: Job, criterion: Criterion, _templates: Mapping, _selection: frozenset) -> Match:
+    asked = criterion.params.get("reasons")
+    reasons = UNCERTAIN_REASONS if asked is None else tuple(str(x) for x in asked)
+    unknown = [r for r in reasons if r not in UNCERTAIN_REASONS]
+    if unknown:
+        raise ValueError(f"unknown kesim reason: {', '.join(unknown)}")
+    wanted = set(reasons)
+    in_documents = {pid for document in _documents(job) for pid in document.page_ids}
+    found = {pid: reason for pid in job.ordered_page_ids()
+             if pid in in_documents and (reason := _uncertain_reason(job, pid)) in wanted}
+    counts = {r: sum(1 for x in found.values() if x == r) for r in UNCERTAIN_REASONS}
+    touched = sum(1 for document in _documents(job) if found.keys() & set(document.page_ids))
+    return Match(tuple(found), touched, {r: n for r, n in counts.items() if n})

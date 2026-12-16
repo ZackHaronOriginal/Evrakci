@@ -61,3 +61,10 @@ def test_help_has_no_text_outside_the_string_table(tmp_path, capsys):
     run("sec", "x", "guven", "--help")
     out = capsys.readouterr().out
     assert "Kontrol gerekenler:" in out and "varsayılan" not in out
+
+
+def test_cli_accepts_belirsiz_kesim_as_a_reason(tmp_path, capsys):
+    run, job_id = setup(tmp_path, capsys)
+    capsys.readouterr()
+    assert run("sec", job_id, "guven", "--neden", "belirsiz-kesim") == 0
+    assert "Belirsiz kesim  0 belge" in capsys.readouterr().out

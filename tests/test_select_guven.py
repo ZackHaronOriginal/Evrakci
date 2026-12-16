@@ -112,7 +112,7 @@ def test_nothing_read_and_values_read():
 
 
 def test_words_and_count_texts():
-    assert GUVEN_WORDS["okunamadi"] == "Okunamadı" and len(GUVEN_REASONS) == 6
+    assert GUVEN_WORDS["okunamadi"] == "Okunamadı" and len(GUVEN_REASONS) == 7
     assert reason_count_text("kontrol", 4) == "4 değer"
     assert reason_count_text("okunmadi", 2) == "2 belge"
     assert reason_count_text("eksik sayfa", 1) == "1 belge"

@@ -12,7 +12,7 @@ from evrakci.pipeline.cuts import (
     current_values,
     document_template,
 )
-from evrakci.pipeline.job import Job, parse_page_id
+from evrakci.pipeline.job import UNCERTAIN_REASONS, Job, parse_page_id
 from evrakci.pipeline.naming import FORBIDDEN, build_name_kept, unique_names
 from evrakci.pipeline.templates.model import (
     Template,
@@ -70,6 +70,11 @@ def _numbered(number: int) -> str:
     return f"belge_{number:03d}"
 
 
+def _uncertain(job: Job, pid: str) -> bool:
+    mark = job.group_marks.get(pid)
+    return mark is not None and mark.reason in UNCERTAIN_REASONS
+
+
 def plan_export(job: Job, templates: Mapping[str, Template | None]) -> list[ExportItem]:
     items = []
     file_of = {batch.id: batch.file_name for batch in job.batches}
@@ -85,6 +90,8 @@ def plan_export(job: Job, templates: Mapping[str, Template | None]) -> list[Expo
         if "mixed_templates" in document.flags:
             item.checks.append("karışık şablon" if template_id is not None
                                else "karışık şablon (ilk sayfada şablon yok)")
+        if any(_uncertain(job, pid) for pid in document.page_ids):
+            item.checks.append("belirsiz kesim")
         error = current_read_error(job, document)
         if error:
             item.checks.append(error)

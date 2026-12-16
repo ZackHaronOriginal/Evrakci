@@ -346,12 +346,13 @@ def select_pages(args: argparse.Namespace, store: JobStore) -> int:
 
 GUVEN_NAMES = {"kontrol": "kontrol", "okunamadi": "okunamadi", "orta": "orta",
                "okunmadi": "okunmadi", "eksik-sayfa": "eksik sayfa",
-               "karisik-sablon": "karışık şablon"}
+               "karisik-sablon": "karışık şablon", "belirsiz-kesim": "belirsiz kesim"}
 
 
 def _guven_criterion(args: argparse.Namespace) -> Criterion:
     asked = [GUVEN_NAMES[name] for name in (args.neden or [
-        "kontrol", "okunamadi", "okunmadi", "eksik-sayfa", "karisik-sablon"])]
+        "kontrol", "okunamadi", "okunmadi", "eksik-sayfa", "karisik-sablon",
+        "belirsiz-kesim"])]
     return Criterion("guven", {
         "levels": [r for r in asked if r in GUVEN_LEVELS],
         "checks": [r for r in asked if r in GUVEN_CHECKS],

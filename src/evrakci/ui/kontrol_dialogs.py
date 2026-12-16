@@ -49,6 +49,7 @@ from evrakci.ui import fonts, icons, theme
 from evrakci.ui.degerler_model import LEVELS
 
 NBSP = " "  # a number and its unit never part when a line wraps at 150 %
+RARE_REASONS = ("karışık şablon", "belirsiz kesim")  # shown only when a document has one
 
 
 def _buttons(dialog: QDialog, verb: str) -> tuple[QHBoxLayout, QPushButton]:
@@ -351,6 +352,7 @@ class SelectDialog(QDialog):
         self._reason_boxes: dict[str, QCheckBox] = {}
         self._reason_counts: dict[str, QLabel] = {}
         widgets: list[QWidget] = []
+        self._hidden_reason = []
         for reason in GUVEN_REASONS:
             n = self._reason_totals.get(reason, 0)
             box = QCheckBox(GUVEN_WORDS[reason])
@@ -376,12 +378,10 @@ class SelectDialog(QDialog):
             self._reason_counts[reason] = count
             widgets += [box, count]
             box.toggled.connect(self._guven_changed)
-        if not self._reason_totals.get("karışık şablon"):  # rare: only shown when there is one
-            for widget in widgets[-2:]:
-                widget.setVisible(False)
-            self._hidden_reason = widgets[-2:]
-        else:
-            self._hidden_reason = []
+            if reason in RARE_REASONS and not n:  # rare: only shown when there is one
+                box.setVisible(False)
+                count.setVisible(False)
+                self._hidden_reason += [box, count]
         self.pages_label = QLabel("Sayfalar")
         self.pages_value = QRadioButton("Değerin sayfası")
         self.pages_document = QRadioButton("Belgenin bütün sayfaları")

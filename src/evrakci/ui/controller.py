@@ -17,6 +17,7 @@ from evrakci.pipeline.job import (
     job_from_dict,
     job_to_dict,
 )
+from evrakci.pipeline.plan import ApplyResult, PlanError, apply_plan
 from evrakci.pipeline.store import JobStore
 from evrakci.ui.saver import JobSaver
 
@@ -212,6 +213,31 @@ class JobController(QObject):
 
     def accept_suggestion(self, document: Document, key: str) -> bool:
         return self._edit("Öneriyi kabul et", lambda j: review.accept_suggestion(j, document, key))
+
+    def apply_group_plan(self, template, plan: dict) -> tuple[ApplyResult | None, str]:
+        """Content grouping: the plan applied as one undoable step "Değere göre bölündü".
+        Returns (result, "") or (None, the Turkish reason it was refused; nothing changed)."""
+        outcome: list[ApplyResult] = []
+        refusal: list[str] = []
+
+        def change(job: Job) -> None:
+            try:
+                outcome.append(apply_plan(job, template, plan))
+            except PlanError as error:  # every check comes before the first change
+                refusal.append(str(error))
+
+        if not self._edit("Değere göre bölündü", change):
+            return None, ""  # the edit said why on `status`
+        return (outcome[0], "") if outcome else (None, refusal[0])
+
+    def store_page_values(self, values: dict, sources: dict) -> None:
+        """Keep page readings (`Job.page_values`) made by a worker. Readings are not edits: no
+        undo step, the job is saved and the views refresh."""
+        if self.frozen or not values:
+            return
+        self.job.page_values.update(values)
+        self.job.page_value_sources.update(sources)
+        self._changed()
 
     def run(self, text: str, change: Callable[[Job], None], merge: int | None = None) -> bool:
         """Any other core change (for example, recording read values) as one undoable edit.

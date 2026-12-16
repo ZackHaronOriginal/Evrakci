@@ -106,6 +106,7 @@ kontrol	Return	kontrol.onayla	Belgeyi onayla	Düzen > Belgeyi onayla	GapButton |
 kontrol	Enter	kontrol.onayla	Belgeyi onayla	Düzen > Belgeyi onayla	GapButton | bar Diğer komutlar		yes	ok
 kontrol	S	kontrol.sec	Ölçüte göre seç…	Araçlar > Ölçüte göre seç	bar		yes	ok
 kontrol	F	kontrol.filtre	Filtre uygula…	Araçlar > Filtre uygula	ActionRow | bar	page	yes	ok
+kontrol	V	kontrol.degere_gore_bol	Değere göre böl…	Araçlar > Değere göre böl	bar Diğer komutlar	page	yes	ok
 kontrol	Ctrl+Shift+F	kontrol.kayitli_filtreler	Kayıtlı filtreler	Araçlar > Kayıtlı filtreler	bar Diğer komutlar		yes	ok
 kontrol	T	kontrol.sablon	Şablonu uygula	Araçlar > Şablonu uygula	ActionRow | bar		yes	ok
 kontrol	Shift+F	kontrol.filtre_kaldir	Filtreyi kaldır	Araçlar > Filtreyi kaldır [state-dependent]	bar Diğer komutlar	page [state-dependent]	yes	ok
@@ -252,7 +253,7 @@ degerler	Ctrl+Return	degerler.secilenleri_onayla	Seçilenleri onayla	Düzen > Se
 degerler	Ctrl+Enter	degerler.secilenleri_onayla	Seçilenleri onayla	Düzen > Seçilenleri onayla	bar	value row	yes	ok
 degerler	F2	degerler.elle_yaz	Elle yaz	Düzen > Elle yaz	_OnceButton | bar Diğer komutlar	value row	yes	ok
 degerler	R	degerler.okunana_don	Okunana dön	Düzen > Okunana dön [state-dependent]	bar Diğer komutlar [state-dependent]	value row [state-dependent]	yes	ok
-degerler	V	degerler.varyant	Yeni varyant çiz	Düzen > Yeni varyant çiz	_OnceButton | bar Diğer komutlar	value row	yes	ok
+degerler	V	degerler.varyant	Yeni bölüm çiz	Düzen > Yeni bölüm çiz	_OnceButton | bar Diğer komutlar	value row	yes	ok
 degerler	Esc	degerler.vazgec	Vazgeç	Düzen > Vazgeç	bar Diğer komutlar		yes	ok
 degerler	Ctrl+A	degerler.tumunu_sec	Tümünü seç	Düzen > Tümünü seç	bar Diğer komutlar	value row	yes	ok
 degerler	Space	degerler.tum_sayfa	Tüm sayfayı göster	Görünüm > Tüm sayfayı göster	QToolButton | bar Diğer komutlar	value row	yes	ok

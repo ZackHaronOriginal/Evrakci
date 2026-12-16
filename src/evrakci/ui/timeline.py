@@ -42,6 +42,7 @@ from PySide6.QtWidgets import (
     QStyleOptionViewItem,
 )
 
+from evrakci.pipeline.job import UNCERTAIN_REASONS
 from evrakci.pipeline.select import different_pages
 from evrakci.ui import kontrol_paint as kp
 from evrakci.ui import style, theme
@@ -65,6 +66,7 @@ class Roles(IntEnum):
     PAGE_NO = Qt.ItemDataRole.UserRole + 7
     REVIEWED = Qt.ItemDataRole.UserRole + 8  # the document was approved (İncelendi)
     ODD = Qt.ItemDataRole.UserRole + 9  # "boyut" | "yatay" | "dikey" on a page that looks different
+    MARK = Qt.ItemDataRole.UserRole + 10  # the reason of an uncertain content-grouping mark
 
 
 @dataclass(slots=True)
@@ -239,10 +241,26 @@ class TimelineModel(QAbstractListModel):
             return doc in self.reviewed
         if role == Roles.ODD:
             return self.odd_kind(row)
+        if role == Roles.MARK:
+            return self.uncertain_reason(row)
         if role in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.ToolTipRole,
                     Qt.ItemDataRole.AccessibleTextRole):
             return self.describe(row)
         return None
+
+    def uncertain_reason(self, row: int) -> str | None:
+        """The reason of the uncertain mark content grouping put on the page, else None."""
+        mark = self.controller.job.group_marks.get(self._pids[row])
+        return mark.reason if mark is not None and mark.reason in UNCERTAIN_REASONS else None
+
+    def mark_text(self, row: int) -> str:
+        """"Ticaret_Sicil_No: 123 / 128" with its reason in front, for the page's tooltip;
+        "" when content grouping left no mark worth saying on the page."""
+        mark = self.controller.job.group_marks.get(self._pids[row])
+        if mark is None or mark.reason not in kp.MARK_WORDS:
+            return ""
+        word = kp.MARK_WORDS[mark.reason]
+        return f"{word}: {mark.detail}" if mark.detail else word
 
     def describe(self, row: int) -> str:
         """"Sayfa 73, Belge 16, kontrol bekliyor" (tooltip and screen reader text)."""
@@ -259,6 +277,9 @@ class TimelineModel(QAbstractListModel):
         odd = self.odd_kind(row)
         if odd is not None:
             parts.append(kp.ODD_MARKS[odd][1].lower())  # "farklı boyut", "yatay", "dikey"
+        mark = self.mark_text(row)
+        if mark:
+            parts.append(mark)
         if state == "deleted":
             parts.append("silinecek")
         elif state == "dropped":
@@ -432,6 +453,8 @@ class TimelineDelegate(QStyledItemDelegate):
             kp.paint_select_dot(painter, QPointF(page.x() + 3, page.y() + 3))
         if focused:  # A .slot.foc: D11 ring outside the selection ring
             style.paint_ring(painter, page.adjusted(-10, -10, 10, 10), radius + 8)
+        if state == "page" and index.data(Roles.MARK):
+            kp.paint_mark_badge(painter, page)
         if state != "separator":
             self._caption(painter, QRectF(page.x() - 8, page.bottom(), page.width() + 16,
                                           mt.caption_h), row, state, selected,
@@ -887,7 +910,7 @@ class TimelineView(QListView):
         block = tab.width() + (theme.manager().size("s1") + rider.width() if check else 0)
         if group.cut == "filter":
             x = (segment.x0 + segment.x1 - block) / 2
-        elif group.cut == "manual":
+        elif group.cut in kp.HAND_CUTS:
             x = segment.x1 - pad - block
         else:
             x = segment.x0 + pad

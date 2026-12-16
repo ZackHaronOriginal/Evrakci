@@ -49,6 +49,7 @@ from evrakci.ui.kontrol_actions import (
     label_delete,
 )
 from evrakci.ui.kontrol_dialogs import FilterDialog, GoToDialog, SelectDialog
+from evrakci.ui.kontrol_group import GroupDialog
 from evrakci.ui.kontrol_inspector import Change, DocumentInfo, Inspector, SelectionInfo
 from evrakci.ui.kontrol_overview import OverviewStrip
 from evrakci.ui.kontrol_paint import CUT_ICONS, CUT_WORDS
@@ -57,6 +58,7 @@ from evrakci.ui.kontrol_saved import SavedFiltersMixin
 from evrakci.ui.loupe import Loupe
 from evrakci.ui.thumbnails import ThumbnailService, job_renderer, to_qimage
 from evrakci.ui.timeline import ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, Roles, TimelineModel, TimelineView
+from evrakci.ui.workers import BUSY_REASON
 from evrakci.ui.zoomview import ZoomController
 
 KIND_TEXT = CUT_WORDS  # kept for callers of the old name
@@ -65,7 +67,8 @@ ZOOM_KEY = "kontrol"
 ZOOM_TARGET = "Küçük resim boyutu"
 ODD_MARKS_KEY = "kontrol_farkli_isaretle"  # the view switch "Farklı görünenleri işaretle" (on)
 REASONS = {"qr": "QR ayraç sayfası ayırdı.", "filter": "QR ayraç yok, filtre kesti.",
-           "manual": "Elle kesildi.", "start": "İşin ilk belgesi."}
+           "manual": "Elle kesildi.", "deger": "Sayfadaki değer değişti, değere göre kesildi.",
+           "start": "İşin ilk belgesi."}
 SAVE_KEY = "kontrol.onay-kaydi"  # the red toast of a failed approval save
 DELETE_KEY = "kontrol.sil"  # delete / restore toasts: the newest replaces the earlier one
 THUMB_DELAY_MS = 150  # re-render thumbnails once zooming pauses
@@ -91,6 +94,7 @@ class KontrolScreen(SavedFiltersMixin, QWidget):
         self.setAccessibleName("Kontrol")
         self.controller = controller
         self.templates = templates
+        self.engine: Callable[[], object] | None = None  # tests; else the shared engine
         self.thumbnails = thumbnails
         self.model = TimelineModel(controller, templates)
         self.reviews = ReviewStore(controller, self)
@@ -373,6 +377,42 @@ class KontrolScreen(SavedFiltersMixin, QWidget):
         if self.controller.apply_filter(ids, every_n):
             self._remember("funnel", f"Filtre her {every_n} sayfa, {self._span(ids)}")
 
+    def group_by_value(self) -> None:
+        """V, Değere göre böl…: read the selected pages (every page of the documents when none is
+        selected) with a template and cut where its key value changes, as one undo step."""
+        templates = self.templates()
+        if not templates:
+            self.controller.status.emit("Önce Şablonlar sekmesinde bir şablon oluşturun.")
+            return
+        window = self._window
+        if getattr(window, "loading", lambda: False)():
+            self.controller.status.emit(BUSY_REASON)
+            return
+        if self.controller.reading:
+            self.controller.status.emit("Değerler okuması sürerken bölünemez; bitmesini bekleyin.")
+            return
+        in_documents = {pid for d in self.controller.documents() for pid in d.page_ids}
+        # only pages really selected count: the current page alone is not a selection here
+        chosen = self._pages([self.model.page_id(i.row())
+                              for i in self.timeline.selectionModel().selectedIndexes()])
+        wanted = {pid for pid in chosen if pid in in_documents} if chosen else in_documents
+        ids = [pid for pid in self.controller.job.ordered_page_ids() if pid in wanted]
+        if not ids:
+            self.controller.status.emit("Seçili sayfalar bir belgede değil.")
+            return
+        job = self.controller.job
+        default = next((a.template_id for a in reversed(job.templates)
+                        if ids[0] in a.page_ids and a.template_id in templates), None)
+        if default is None:
+            default = min(templates, key=lambda key: templates[key].name)
+        dialog = GroupDialog(self.controller, templates, ids, default, self.engine, self)
+        accepted = dialog.exec()
+        self.timeline.setFocus()
+        if accepted and dialog.result is not None:
+            documents, uncertain = dialog.result.documents, dialog.result.uncertain
+            self._remember("files", f"Değere göre bölündü, {documents} belge")
+            self._toast(f"{documents} belge, {uncertain} belirsiz kesim.", undo=True)
+
     def apply_template(self, template_id: str | None = None) -> None:
         """T: the template the inspector shows (or `template_id`) on the selected pages."""
         templates = self.templates()
@@ -620,7 +660,7 @@ class KontrolScreen(SavedFiltersMixin, QWidget):
         kind = self.controller.cut_kinds().get(first)
         done = False
         count = len(self.controller.documents())
-        if kind == "manual":
+        if kind in ("manual", "deger"):
             done = self.controller.remove_cut(first)
         elif kind == "qr":
             ordered = self.controller.job.ordered_page_ids()

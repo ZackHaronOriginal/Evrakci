@@ -16,10 +16,17 @@ from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from evrakci.ui import icons, theme
 
-# Cut kind -> (Lucide icon, colour role). "start" (the job's first document) has no cut.
+# Cut kind -> (Lucide icon, colour role). "start" (the job's first document) has no cut. A value
+# cut ("deger", content grouping) is drawn like a manual one.
 CUT_ICONS = {"qr": ("qr-code", "cut-qr"), "filter": ("funnel", "cut-filter"),
-             "manual": ("scissors", "cut-manual")}
-CUT_WORDS = {"qr": "QR ayraç", "filter": "Filtre", "manual": "Elle kesim", "start": "İşin başı"}
+             "manual": ("scissors", "cut-manual"), "deger": ("scissors", "cut-manual")}
+CUT_WORDS = {"qr": "QR ayraç", "filter": "Filtre", "manual": "Elle kesim", "start": "İşin başı",
+             "deger": "Değere göre kesim"}
+HAND_CUTS = ("manual", "deger")  # cuts drawn with the 2 px dotted lip, the tab at the right
+# Why content grouping marked a page (GroupMark.reason), for the tooltip and the page badge.
+MARK_WORDS = {"degisti": "Değer değişti", "karisik": "Değerler karışık",
+              "benzer": "Benzer değer", "tek_sayfa": "Tek sayfa", "okunamadi": "Okunamadı"}
+BADGE = 18  # the uncertain-cut badge on a page corner
 TAB_SLANT = 8  # A .gtab clip-path: 8 px slants
 TAB_RADIUS = 3  # A .gtab::before border-radius 3px 3px 0 0
 TAB_PAD_L, TAB_PAD_R, TAB_GAP = 14, 16, 6  # A .gtab padding 0 16 0 14, gap 6
@@ -174,16 +181,35 @@ def paint_lip(painter: QPainter, rect: QRectF, kind: str | None) -> None:
     painter.setClipRect(rect)
     painter.fillPath(path, m.color("manila"))
     painter.setClipping(False)
-    width = 2 if kind in ("qr", "manual") else 1
+    width = 2 if kind == "qr" or kind in HAND_CUTS else 1
     pen = QPen(m.color("manila-edge"), width)
     pen.setCapStyle(Qt.PenCapStyle.FlatCap)
     if kind == "filter":
         pen.setStyle(Qt.PenStyle.DashLine)
-    elif kind == "manual":
+    elif kind in HAND_CUTS:
         pen.setStyle(Qt.PenStyle.DotLine)
     painter.setPen(pen)
     y = rect.top() + width / 2
     painter.drawLine(QPointF(rect.left() + 1, y), QPointF(rect.right() - 1, y))
+    painter.restore()
+
+
+def paint_mark_badge(painter: QPainter, page: QRectF) -> None:
+    """The Kontrol badge on a page's top-right corner: the rider's colours and its warning icon
+    (a cut or a page content grouping was not sure about)."""
+    m = theme.manager()
+    rect = QRectF(page.right() - BADGE - 4, page.y() + 4, BADGE, BADGE)
+    painter.save()
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(m.color("rider-edge"))
+    painter.drawRoundedRect(rect, 3, 3)
+    painter.setBrush(m.color("rider"))
+    painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 2.5, 2.5)
+    icon = QRectF(rect.center().x() - RIDER_ICON / 2, rect.center().y() - RIDER_ICON / 2,
+                  RIDER_ICON, RIDER_ICON)
+    painter.drawPixmap(icon, _pix("triangle-alert", "rider-ink", RIDER_ICON, 2.2),
+                       QRectF(0, 0, 2 * RIDER_ICON, 2 * RIDER_ICON))
     painter.restore()
 
 

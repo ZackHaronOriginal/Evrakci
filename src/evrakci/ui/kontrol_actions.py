@@ -7,7 +7,8 @@ the current tab (`Registry.connect_tab`).
 
 `context_menu()` is A's page menu (final-a/kontrol.html): "3 sayfa seçili", Burada kes,
 Önceki belgeyle birleştir | Sağa / Sola döndür | Şablon uygula ›, Şablonu kaldır, Filtre uygula…,
-Filtreyi kaldır, Boş sayfayı geri getir (only with Boş sayfaları at on) | Bu belgeyi seç,
+Filtreyi kaldır, Değere göre böl…, Boş sayfayı geri getir (only with Boş sayfaları at on) |
+Bu belgeyi seç,
 Ölçüte göre seç… | Önizle,
 Değerlerde aç | "3 sayfayı sil". Every item is the registry action, so it shows its key.
 
@@ -35,7 +36,7 @@ SCREEN_SLOTS: dict[str, tuple] = {
     "kontrol.kes": ("toggle_cut",), "kontrol.birlestir": ("merge_current",),
     "kontrol.saga_dondur": ("rotate_selected", 90), "kontrol.sola_dondur": ("rotate_selected", -90),
     "kontrol.sil": ("toggle_delete",), "kontrol.filtre": ("apply_filter",),
-    "kontrol.sablon": ("apply_template",),
+    "kontrol.sablon": ("apply_template",), "kontrol.degere_gore_bol": ("group_by_value",),
     "kontrol.bos_at": ("toggle_drop_empty",),
     "kontrol.filtre_kaldir": ("remove_filter",), "kontrol.sablon_kaldir": ("remove_template",),
     "kontrol.sonraki_kontrol": ("jump_to_check", 1),
@@ -183,6 +184,8 @@ def context_menu(screen, action: Callable[[str], QAction], parent: QWidget) -> Q
     menu.addAction(_dimmed(screen, "kontrol.sablon_kaldir", menu, screen.can_remove_template()))
     menu.addAction(action("kontrol.filtre"))
     menu.addAction(_dimmed(screen, "kontrol.filtre_kaldir", menu, screen.can_remove_filter()))
+    menu.addAction(_without_access_key(screen, action("kontrol.degere_gore_bol"), menu,
+                                       "group_by_value"))  # its letter is taken in this menu
     menu.addSeparator()
     menu.addAction(action("kontrol.belgeyi_sec"))
     menu.addAction(_without_access_key(screen, action("kontrol.sec"), menu))  # S is Sayfayı sil
@@ -199,13 +202,14 @@ def context_menu(screen, action: Callable[[str], QAction], parent: QWidget) -> Q
     return menu
 
 
-def _without_access_key(screen, source: QAction, parent: QWidget) -> QAction:
+def _without_access_key(screen, source: QAction, parent: QWidget,
+                        method: str = "select_by") -> QAction:
     """A copy of the registry command whose label has no & (its letter belongs to another
     item of the same menu)."""
     item = QAction(source.text().replace("&", ""), parent)
     item.setIcon(source.icon())
     item.setToolTip(source.toolTip())
-    item.triggered.connect(lambda *_: screen.select_by())
+    item.triggered.connect(lambda *_: getattr(screen, method)())
     return item
 
 

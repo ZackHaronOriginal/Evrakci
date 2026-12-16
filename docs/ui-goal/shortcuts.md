@@ -66,6 +66,7 @@ the part between the two comments.
 - `F2`: page-specific: edit the selected item's name or value by hand (İşi yeniden adlandır on Yükle, Elle yaz on Değerler)
 - `R`: page-specific: Sağa döndür on Kontrol, Okunana dön on Değerler
 - `K`: page-specific: Burada kes on Kontrol, Kontrol'de aç on Değerler
+- `V`: page-specific: Değere göre böl… on Kontrol, Yeni bölüm çiz on Şablonlar
 - `N`: page-specific: next one to check (Sonraki kontrol on Kontrol and Değerler, Sonraki zayıf örnek on Şablonlar)
 - `Shift+N`: page-specific: previous one to check (Önceki kontrol on Kontrol and Değerler, Önceki zayıf örnek on Şablonlar)
 - `Left`: page-specific: local key of the focused view (previous page on Kontrol, nudge box on Şablonlar)

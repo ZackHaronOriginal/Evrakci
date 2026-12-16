@@ -51,8 +51,9 @@ def test_real_doc_documents_every_divergent_key():
         meaning.setdefault(key, set()).add(audit.actions.plain_text(spec.text))
     divergent = {k: v for k, v in meaning.items() if len(v) > 1}
     # K, N, Shift+N joined; R joined (Okunana dön on Değerler); B joined (Bu belgeyi seç on
-    # Kontrol, Kutu çiz on Şablonlar; documented in shortcuts.md)
-    assert len(divergent) == 19
+    # Kontrol, Kutu çiz on Şablonlar; documented in shortcuts.md); V joined (Değere göre böl… on
+    # Kontrol, Yeni bölüm çiz on Şablonlar)
+    assert len(divergent) == 20
     assert audit.divergent_problems(divergent, audit.page_specific()) == []
 
 

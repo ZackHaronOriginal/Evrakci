@@ -20,6 +20,8 @@ _FONT_CANDIDATES = {
     False: [
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans.ttf",  # Arch
+        "/usr/share/fonts/liberation/LiberationSans-Regular.ttf",  # Arch
         r"C:\Windows\Fonts\arial.ttf",
         r"C:\Windows\Fonts\calibri.ttf",
         "/System/Library/Fonts/Helvetica.ttc",
@@ -28,6 +30,8 @@ _FONT_CANDIDATES = {
     True: [
         "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
         "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf",
+        "/usr/share/fonts/TTF/DejaVuSerif.ttf",  # Arch
+        "/usr/share/fonts/liberation/LiberationSerif-Regular.ttf",  # Arch
         r"C:\Windows\Fonts\times.ttf",
         "/Library/Fonts/Times New Roman.ttf",
         "/System/Library/Fonts/Times.ttc",

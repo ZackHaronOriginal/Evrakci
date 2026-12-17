@@ -17,7 +17,7 @@ from evrakci.pipeline.ocr.metrics import normalize
 from evrakci.pipeline.render import mm_box_to_pixels
 from evrakci.pipeline.templates.model import Section, Template
 from evrakci.pipeline.templates.shapes import matches, shape_suggestion
-from evrakci.pipeline.templates.values import SectionReading, VariableValue
+from evrakci.pipeline.templates.values import SectionReading, VariableValue, strip_suffix
 
 __all__ = ["NO_PAGE", "OUTSIDE", "ExampleWeakness", "SectionReading", "VariableValue",
            "flagged_count", "read_document", "tried", "weakest_examples"]
@@ -45,6 +45,10 @@ def read_document(
         return images[index]
 
     values = {}
+
+    def clean(text: str, on: bool) -> str:
+        return strip_suffix(text, template.strip_suffixes) if on else text
+
     # Values are keyed by each variable's permanent key, so renaming never loses them.
     for variable in template.variables:
         readings: list[SectionReading] = []
@@ -73,7 +77,8 @@ def read_document(
                 break
         if chosen is not None:
             values[variable.key] = VariableValue(
-                chosen.text, chosen.confidence, chosen.section, False, "", tuple(readings)
+                clean(chosen.text, variable.strip_suffixes), chosen.confidence,
+                chosen.section, False, "", tuple(readings),
             )
         else:
             read = sorted((r for r in readings if r.text), key=lambda r: -r.confidence)
@@ -84,7 +89,7 @@ def read_document(
                     suggestion = fixed
                     break
             values[variable.key] = VariableValue(
-                "", 0.0, None, True, suggestion, tuple(readings)
+                "", 0.0, None, True, clean(suggestion, variable.strip_suffixes), tuple(readings)
             )
     return values
 

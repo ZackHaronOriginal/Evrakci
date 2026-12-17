@@ -145,6 +145,7 @@ class Variable:
     key: str = field(default_factory=new_key)  # permanent; renaming changes only the name
     group_key: bool = False  # a different value on a page starts a new document
     shapes: list[str] = field(default_factory=list)  # masks the value must match (empty: none)
+    strip_suffixes: bool = False  # remove the template's listed suffixes from the stored value
 
 
 @dataclass
@@ -159,6 +160,7 @@ class Template:
     # (find, replace) pairs applied before two values are compared, never to the stored value
     equivalents: list[tuple[str, str]] = field(default_factory=list)
     group_tolerance: int = DEFAULT_GROUP_TOLERANCE  # characters two key values may differ by
+    strip_suffixes: list[str] = field(default_factory=list)  # "Kaldırılacak ekler"
 
     def variable(self, name: str) -> Variable:
         name = _nfc(name).strip()
@@ -299,6 +301,24 @@ class Template:
             raise TemplateError(f"Eşdeğer ifade yok: {index + 1}. sıra")
         del self.equivalents[index]
 
+    def add_suffix(self, suffix: str) -> None:
+        if not isinstance(suffix, str):
+            raise TemplateError("Ek metin olmalı.")
+        suffix = _nfc(suffix).strip()
+        if not suffix:
+            raise TemplateError("Kaldırılacak ek boş olamaz.")
+        if any(turkish_upper(suffix) == turkish_upper(old) for old in self.strip_suffixes):
+            raise TemplateError(f"Bu ek zaten var: {suffix}")
+        self.strip_suffixes.append(suffix)
+
+    def remove_suffix(self, index: int) -> None:
+        if not 0 <= index < len(self.strip_suffixes):
+            raise TemplateError(f"Ek yok: {index + 1}. sıra")
+        del self.strip_suffixes[index]
+
+    def set_strip_suffixes(self, name: str, on: bool) -> None:
+        self.variable(name).strip_suffixes = bool(on)
+
     def set_group_tolerance(self, value: int) -> None:
         if (isinstance(value, bool) or not isinstance(value, int)
                 or not 0 <= value <= MAX_GROUP_TOLERANCE):
@@ -315,7 +335,8 @@ class Template:
 
 
 def template_revision(template: Template) -> str:
-    """Changes whenever what is read changes: boxes, pages, their order, the threshold.
+    """Changes whenever what is read changes: boxes, pages, their order, the threshold,
+    the suffix list and which variables use it.
 
     The name, the file-name pattern and required marks do not change what is read.
     """
@@ -323,6 +344,9 @@ def template_revision(template: Template) -> str:
         template.min_confidence,
         [[v.key, [[s.page, list(s.box_mm)] for s in v.sections]] for v in template.variables],
     ]
+    if template.strip_suffixes:  # unused, the revision stays as it was
+        content.append([list(template.strip_suffixes),
+                        [v.key for v in template.variables if v.strip_suffixes]])
     return hashlib.sha1(json.dumps(content).encode("utf-8")).hexdigest()[:12]
 
 
@@ -343,6 +367,7 @@ def template_to_dict(template: Template) -> dict:
                 "required": v.required,
                 **({"group_key": True} if v.group_key else {}),
                 **({"shapes": list(v.shapes)} if v.shapes else {}),
+                **({"strip_suffixes": True} if v.strip_suffixes else {}),
                 "sections": [
                     {"page": s.page, "box_mm": list(s.box_mm), "example": s.example}
                     for s in v.sections
@@ -353,6 +378,8 @@ def template_to_dict(template: Template) -> dict:
     }
     if template.equivalents:
         data["equivalents"] = [list(pair) for pair in template.equivalents]
+    if template.strip_suffixes:
+        data["strip_suffixes"] = list(template.strip_suffixes)
     if template.group_tolerance != DEFAULT_GROUP_TOLERANCE:
         data["group_tolerance"] = template.group_tolerance
     return data
@@ -399,6 +426,11 @@ def template_from_dict(data: dict) -> Template:
                 raise TemplateError(
                     "Şablon dosyası bozuk: gruplama anahtarı true veya false olmalı.")
             variable.group_key = group_key
+            strip = item.get("strip_suffixes", False)
+            if not isinstance(strip, bool):
+                raise TemplateError(
+                    "Şablon dosyası bozuk: ekleri kaldır true veya false olmalı.")
+            variable.strip_suffixes = strip
             for mask in items(item.get("shapes", []), "biçimler"):
                 template.add_shape(variable.name, text(mask, "biçim"))
             for s in items(item.get("sections", []), "bölümler"):
@@ -420,6 +452,8 @@ def template_from_dict(data: dict) -> Template:
             if not isinstance(pair, list) or len(pair) != 2:
                 raise TemplateError("Şablon dosyası bozuk: eşdeğer ifade [aranan, yerine] olmalı.")
             template.add_equivalent(text(pair[0], "eşdeğer ifade"), text(pair[1], "eşdeğer ifade"))
+        for suffix in items(data.get("strip_suffixes", []), "kaldırılacak ekler"):
+            template.add_suffix(text(suffix, "ek"))
         template.set_group_tolerance(data.get("group_tolerance", DEFAULT_GROUP_TOLERANCE))
     except (KeyError, TypeError) as error:
         raise TemplateError(f"Şablon dosyası eksik veya bozuk ({error}).") from error

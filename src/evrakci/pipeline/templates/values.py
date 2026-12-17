@@ -2,9 +2,32 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
+from evrakci.pipeline.templates.model import turkish_upper
+
 EMIN_AT = 0.90  # at or above: Emin; below (and not flagged): Orta
+
+
+_EDGE = " \t\u00a0.,;:-"
+
+
+def strip_suffix(value: str, suffixes: Sequence[str]) -> str:
+    """Remove one listed suffix from the end of a value.
+
+    Turkish case is ignored, spaces and `.,;:-` around the suffix are ignored, the longest
+    suffix is tried first and only one is removed, once. A value that is only a suffix is kept.
+    """
+    text = value.rstrip(_EDGE)
+    targets = sorted({turkish_upper(s.strip(_EDGE)) for s in suffixes if s.strip(_EDGE)},
+                     key=len, reverse=True)
+    for target in targets:
+        for start in range(len(text)):
+            if turkish_upper(text[start:]) == target:
+                rest = text[:start].rstrip(_EDGE)
+                return rest if rest else value
+    return value
 
 
 @dataclass(frozen=True)

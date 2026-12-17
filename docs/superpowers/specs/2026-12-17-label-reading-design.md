@@ -35,6 +35,10 @@ Owner answers of 2026-12-17 are folded in (§0); questions still open are in §1
 - **Trial first.** Label finding is measured on a few real scans before building (§12).
 - **Label lists: both shared and per template.** A shared list per field type holds the general variants everyone
   uses; each template adds the variants only it needs (§3.3).
+- **Sensitive areas are left out of the exported PDF's text layer** (§4.2): a section marked "Hassas alan" has its
+  region blanked in the searchable layer, so its text cannot be searched or copied from the export.
+- **Ünvan must be linked to the other keys** so that pages carrying only an ünvan (e.g. a first page) still land in
+  the right document. How: options in §13, owner to choose.
 
 ---
 
@@ -100,8 +104,10 @@ nothing to explain: "Etiket bu alanda aranır."
    "full-document OCR first, then placement".
 2. **Find the label.** Words inside the search area, grouped into lines (words whose vertical centres are within
    half a word height). For each label variant, longest first, slide over each line; a phrase matches when its
-   comparison key is within `max(1, len // 6)` edits of the label's key. The first variant that matches wins;
-   among several matches of that variant, the one closest to the search area's top-left wins (reading order).
+   comparison key is within `max(1, len // 6)` edits of the label's key. **All variants are searched; the match
+   closest to the search area's top-left wins (reading order)**, and a longer variant only breaks a tie at the same
+   spot. (Changed after the trial, §12: "longest variant first" let a footer sentence containing "Ticaret ünvanı"
+   beat the real "Ünvanı:" label above it.)
 3. **Place the value region** from the matched label's pixel box and the section's `range_mm`: the rectangle
    `x0..x1` mm from the label's right edge and `y0..y1` mm from the label line's top edge, converted with the
    page's DPI and clipped to the page. Two quick fills set the range for the common cases:
@@ -109,6 +115,8 @@ nothing to explain: "Etiket bu alanda aranır."
    - **Altında** (below): `(-label width, line height, search area's right edge, line height + 12)`, the line
      under the label.
    The user then widens or moves the range on the example page; the range, not the quick fill, is stored.
+   **Within a range to the right of the label, reading also stops at the first blank gap** (the gap rule of §4.1,
+   8 mm), so stray marks and a second column far to the right are not appended to the value (trial, §12).
 4. **Read the value.** Crop the region and call `read_region` (with the existing region preprocessing), exactly
    as a box section does today. Reading the crop again is more accurate than reusing the page words, and keeps one
    reading path.
@@ -177,15 +185,22 @@ This is the owner's "scan a horizontal row of pixels after the label".
 ### 4.2 What "only by placement" guarantees
 
 For a strip section the value comes **only** from the strip crop. Page words are used to find the label, never as
-the value. The full-page text layer added at export is unchanged (it is the searchable PDF, not a field value).
+the value.
 
-If the owner meant that sensitive areas must not be OCR'd page-wide at all (privacy), that is a separate rule —
-see open question Q3.
+**Hassas alan (owner decision, 2026-12-17).** A label section can be marked `sensitive=True` ("Hassas alan"). At
+export, the text layer of that page is made without the words inside the section's value region (or strip): the
+region is painted white on the copy of the page image the text layer is OCR'd from, so its text is neither searched
+nor copied. The visible page image is not changed. The value is still read for naming and Değerler (it is needed
+there); index.xlsx shows it unless the owner later asks otherwise. A page whose label was not found has nothing to
+blank and is listed in the export checks ("Hassas alan bulunamadı"), so a missed area is never silent.
 
 ### 4.3 Coloured ink
 
-`ink="koyu"` drops pixels whose saturation is above a threshold before binarising the region (HSV; threshold 0.35,
-fixed in code — it is a property of ink, not a field value). It only acts on colour scans; on grey scans it changes
+`ink="koyu"` drops coloured ink before binarising the region. **The trial (§12) showed that dropping every
+saturated pixel fails**: where a stamp overlaps text the black letters turn bluish and are dropped too (0 of 7
+stamped fields read on colour scans). The filter must keep every dark pixel whatever its hue and drop only
+saturated pixels that are lighter than the text (e.g. saturation > 0.35 and value > 0.45); this is untested and
+must be measured before it ships. It only acts on colour scans; on grey scans it changes
 nothing. Default `hepsi` (keep all ink), because dropping ink can also drop a coloured handwritten value.
 
 ## 5. Value shapes
@@ -312,20 +327,88 @@ All with synthetic pages (`samples/synthetic/`, the `synthetic.py` helper), neve
 
 ## 11. Open questions for the owner
 
-Answered on 2026-12-17 (see §0): range instead of a side (was part of §3), suffixes in the output (Q1), the file
-named from yeni ünvan (Q2, first half), hüviyet optional (Q4), label lists shared and per template (Q5), trial
-first (Q6).
+Answered on 2026-12-17 (see §0): range instead of a side, suffixes in the output (Q1), the file named from yeni
+ünvan (Q2, first half), sensitive areas out of the text layer (Q3), hüviyet optional (Q4), label lists shared and
+per template (Q5), trial first (Q6).
 
-- **Q2 (second half) Eski/yeni ünvan and splitting.** May a change in eski or yeni ünvan start a new document
-  (mark it as a grouping key), or are they only voted and used for naming?
-- **Q3 Sensitive areas.** Is reading the value only from the strip enough, or should those areas also be left out
-  of (blanked in) the searchable text layer of the exported PDF, so their text cannot be searched or copied?
+- **Q2 (second half) How ünvan is linked to the other keys** — choose one of the options in §13.
 
-## 12. Trial before building (owner said yes)
+## 12. Trial (2026-12-17, generated pages)
 
-A throwaway script (not committed) runs only steps 1–3 of §3.2 on real scans: page OCR, label search with a few
-label variants per field, and the value range. It reports, per field: pages where a label was found, where none was
-found, and where two were found; and saves crops of the found label and range for eyeballing. Scans stay outside
-git (`data/`, git-ignored). Results go in this section before any code is written.
+Real scans could not be provided, so the trial ran on **generated** A4 form pages at 300 dpi: four fields (Ünvan,
+Sicil, VKN, Adres) with labels drawn at random from the variant lists (with or without ":"), random positions,
+value to the right or on the line below, ±1.2° tilt, scanner noise, half grey and half colour, a footer sentence
+that repeats "ticaret ünvanı" on some pages, and a blue round stamp over one value on about a third of the pages.
+Tesseract (tur, the app's engine) did the page OCR and the region reads. Script: a throwaway in the session's
+scratch folder, not committed.
 
-Status: not run yet — no real scans were found on the development machine; waiting for their location.
+Results, 40 pages, 160 fields (second run, after the reading-order fix):
+
+| | Label found | Value exact | Value within 1 character |
+|---|---|---|---|
+| All fields | 159 / 160 | 114 / 160 (71 %) | 128 / 160 (80 %) |
+| Value right of label, no stamp | 110 / 110 | 83 / 110 (75 %) | 95 / 110 (86 %) |
+| Value below label, no stamp | 36 / 36 | 29 / 36 (81 %) | 31 / 36 (86 %) |
+| Stamp over the value | 13 / 14 | 2 / 14 | 2 / 14 |
+
+First run (labels tried longest first): 158 / 160 found, but on 3 pages the footer sentence was taken for the
+Ünvan label, so the value read was the footer. Fixed in §3.2 by reading order across all variants.
+
+What went wrong, most common first:
+
+1. **Extra text appended to the value** (`7157461338 APA c.`, `4333 EN`, `… Şirketi EL`): the range caught stray
+   marks or the next line. Value shapes (§5) reject these for Sicil and VKN; for text fields the gap rule now ends
+   every right-hand range (§3.2).
+2. **Turkish letters misread** (`Orhanaazi`, `BURDA`, `Şti → Sti`, `LTD → ITD`): this is what the vote across pages
+   and the tolerance already handle in grouping; one page alone stays flagged.
+3. **Stamps**: a stamp over the value destroys the reading (2 of 14). The strip alone does not help, and the first
+   coloured-ink filter made it worse (§4.3). Stamped fields need a better ink filter, or must be expected to be
+   flagged for staff.
+4. One label was missed under a stamp.
+
+What this trial **cannot** tell about real scans: how real labels are worded (only listed variants were drawn),
+real stamps and signatures, photocopy and fax quality, ruled boxes and tables around fields, two-column layouts,
+values that wrap onto a second line (long addresses), handwriting, and real fonts. Label finding at 99 % here is an
+upper bound; the real rate can only be measured on real pages.
+
+## 13. Linking ünvan to the other keys (Q2, owner to choose)
+
+Problem: some pages carry only an ünvan (a cover or first page), others only a sicil number or VKN, and a firm can
+show both an eski and a yeni ünvan. Today a page with no readable key stays with the **previous** run, so a cover
+page with only the next firm's ünvan is put into the wrong document.
+
+This is a known problem under the names *record linkage* or *entity resolution* (finding which records belong to
+the same entity) and, for page streams, *page stream segmentation* (finding where documents start). Three ways:
+
+**Option A — Two passes: keys first, then attach by ünvan.** Split by Sicil No / VKN as now. Then each page without
+a key is compared by ünvan (comparison key, tolerance, equivalents) with the voted ünvan of the run before and the
+run after it, and joins the closer one; if neither is close it stays flagged. Eski and yeni ünvan both count.
+*For:* small change to today's code, easy to explain ("a page with only a name joins the neighbour with that
+name"). *Against:* two different firms with no keys at all in a row cannot be told apart; a name close to both
+neighbours stays flagged.
+
+**Option B — Link everything that appears together (union-find).** Every value read on a page (Sicil, VKN, eski and
+yeni ünvan) is a node; values read together on one page are joined. The joined groups are firms: one firm's Sicil,
+VKN and both its names end up in one group, even if they never appear on the same page, as long as some page links
+them. A page belongs to the firm whose group holds any of its values; consecutive pages of different firms start a
+new document. This is the classic approach of finding connected components over pairwise links, used for company
+entity resolution. *For:* uses every page, handles eski/yeni naturally, also catches the same firm appearing twice
+in the stream. *Against:* one bad reading can join two firms (over-merge); needs a guard — link only confident,
+shape-valid values, and flag a group that ends up with two different Sicil numbers.
+
+**Option C — Score each page against the current document (probabilistic matching).** Each field gives evidence:
+Sicil or VKN agreeing is strong, ünvan similarity is medium, address is weak; disagreement counts against. A new
+document starts when the total falls below a threshold. This is the Fellegi–Sunter model behind tools like Splink.
+*For:* handles partial pages and conflicting fields in one rule. *Against:* weights and a threshold must be set and
+tuned (per template), results are harder to explain to staff, and these tools are known to do worse on company
+names than on people without careful normalisation.
+
+**Suggestion (owner decides):** Option A first, because the runs are already contiguous in creation order and A
+fixes the actual failure (name-only cover pages) with little new code. Add B's group check later only if real jobs
+show the same firm split across distant places. C is the most flexible but needs tuning data we do not have yet.
+
+Sources: Monge and Elkan's connected-components framing and union-find clustering for company names
+(<https://arxiv.org/pdf/2610.05573>, <https://arxiv.org/pdf/2008.04443>,
+<https://www.cse.unr.edu/~hkardes/pdfs/organizationEntityResolution.pdf>); Fellegi–Sunter and Splink, including
+its note on company names (<https://Www.wikipedia.org/wiki/Record_linkage>, <https://pypi.org/project/splink/3.7.1>);
+page stream segmentation (<https://arxiv.org/pdf/1710.03006.pdf>, <https://arxiv.org/pdf/2408.11981.pdf>).

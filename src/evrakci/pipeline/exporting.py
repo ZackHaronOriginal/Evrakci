@@ -142,12 +142,40 @@ def export_job(
         names = sorted(p.name for p in out_dir.glob("**/*.pdf")) if out_dir.is_dir() else []
         return ", ".join(names) or "yok"
 
+    sensitive = [_sensitive_pages(job, item, templates) for item in items]
+    clean: set[int] = set()  # documents whose sensitive pages are confirmed without text
+
+    def clear(number: int, path: Path) -> None:
+        # Text the scans already carry (a scanner's hidden text) never stays on a page with a
+        # sensitive section: each file is cleared as soon as it is written.
+        own, foreign = sensitive[number]
+        try:
+            strip_text(path, own | foreign)
+        except Exception:  # noqa: BLE001 - the file may still hold the sensitive text
+            _drop_unsafe(path, items[number])
+            raise ExportError(
+                f"{path.name}: hassas alan metinden çıkarılamadı; dosya silindi. "
+                f"Yazılanlar: {written_so_far()}. index.xlsx yazılmadı.") from None
+        clean.add(number)
+
+    before = set(out_dir.glob("**/*.pdf")) if out_dir.is_dir() else set()
     try:
-        paths = write_documents(
-            [i.document for i in items], batch_files, job.rotations, out_dir,
-            names=[i.relative[:-4] for i in items],
-            progress=lambda done, total: report("write", done, total),
-        )
+        try:
+            paths = write_documents(
+                [i.document for i in items], batch_files, job.rotations, out_dir,
+                names=[i.relative[:-4] for i in items],
+                progress=lambda done, total: report("write", done, total),
+                after_write=clear,
+            )
+        except BaseException:
+            # Stopped, interrupted or failed: a file of this run not yet cleared never stays.
+            # Files are written and cleared in order, so only the one being written can be.
+            number = len(clean)
+            if number < len(items) and any(sensitive[number]):
+                target = out_dir / items[number].relative
+                if target not in before:
+                    target.unlink(missing_ok=True)
+            raise
     except FileExistsError as error:
         earlier = (f" Önceki bir dışa aktarımdan kalmış olabilir: {out_dir}."
                    if error.errno is None else "")
@@ -169,24 +197,6 @@ def export_job(
             "index.xlsx yazılmadı; işin partilerini kontrol edin."
         ) from None
     result = ExportResult(items, paths, with_layer=with_layer and bool(paths))
-    sensitive = [_sensitive_pages(job, item, templates) for item in items]
-    # Text the scans already carry (a scanner's hidden text) never stays on a page with a
-    # sensitive section, whatever happens next: every file is cleared before any text layer.
-    failed = []
-    for path, item, (own, foreign) in zip(paths, items, sensitive, strict=True):
-        try:
-            strip_text(path, own | foreign)
-        except Exception:  # noqa: BLE001 - the file may still hold the sensitive text
-            failed.append(path)
-            _drop_unsafe(path, item)
-    if failed:
-        if with_layer:
-            for item in items:
-                item.checks.append(CHECK_NO_LAYER)
-        index_note = _write_index_quietly(items, job, out_dir, exported_at, result)
-        raise ExportError(
-            f"{', '.join(p.name for p in failed)}: hassas alan metinden çıkarılamadı; "
-            f"bu dosyalar silindi. {index_note}")
     if with_layer and paths:
         for number, (path, item) in enumerate(zip(paths, items, strict=True), start=1):
             report("layer", number - 1, len(paths))

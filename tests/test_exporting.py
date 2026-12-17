@@ -391,3 +391,108 @@ def test_every_place_a_repeated_label_is_found_is_blanked(tmp_path):
     (text,) = _texts(result)
     assert "11111" not in text and "98765" not in text
     assert "4321" in text and "2026" in text
+
+
+# -- fix round 2: the write stage never leaves a sensitive page's own text behind -------------
+
+
+class Stop(Exception):
+    """Like the window's Cancelled: raised by progress when Durdur is pressed."""
+
+
+def _two_hidden_documents(tmp_path, two_batches=False):
+    """Two documents on a sensitive template, every page carrying hidden 'ZEMHERI 55555'."""
+    from fakes import a4_300
+
+    page = a4_300(PUBLIC_LINES)
+    if two_batches:
+        pdfs = [make_pdf(tmp_path / "in1.pdf", [page, qr_page()], dpi=300),
+                make_pdf(tmp_path / "in2.pdf", [page], dpi=300)]
+    else:
+        pdfs = [make_pdf(tmp_path / "in.pdf", [page, qr_page(), page], dpi=300)]
+    for pdf in pdfs:
+        with pikepdf.open(pdf) as opened:
+            count = len(opened.pages)
+        for index in range(count):
+            add_text(pdf, "ZEMHERI 55555", 72, 600, invisible=True, page=index)
+    store = JobStore(tmp_path / "jobs")
+    job = store.create_job("İş", pdfs)
+    job.apply_template(job.ordered_page_ids(), "t1")
+    return store, job
+
+
+def _pdfs_with_secret(folder):
+    from fakes import page_text
+
+    found = []
+    for path in sorted(folder.glob("**/*.pdf")):
+        with pikepdf.open(path) as pdf:
+            count = len(pdf.pages)
+        if any("ZEMHERI" in page_text(path, index) for index in range(count)):
+            found.append(path.name)
+    return found
+
+
+@pytest.mark.parametrize("stop", [Stop, KeyboardInterrupt])
+def test_stop_during_the_write_stage_leaves_no_secret_on_disk(tmp_path, stop):
+    store, job = _two_hidden_documents(tmp_path)
+
+    def progress(stage, done, total):
+        if stage == "write" and done == 1:
+            raise stop()
+
+    with pytest.raises(stop):
+        export_job(job, store.batch_files(job), {"t1": _sensitive()}, tmp_path / "out",
+                   with_layer=False, progress=progress)
+    out = tmp_path / "out"
+    assert list(out.glob("**/*.pdf"))  # the first file was written, and cleared
+    assert _pdfs_with_secret(out) == []
+
+
+def test_an_interruption_before_a_file_is_cleared_deletes_it(tmp_path, monkeypatch):
+    from evrakci.pipeline import exporting
+
+    store, job = _two_hidden_documents(tmp_path)
+    real = exporting.strip_text
+    calls = []
+
+    def interrupted(path, pages):
+        calls.append(path)
+        if len(calls) == 2:
+            raise KeyboardInterrupt
+        real(path, pages)
+
+    monkeypatch.setattr(exporting, "strip_text", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        export_job(job, store.batch_files(job), {"t1": _sensitive()}, tmp_path / "out",
+                   with_layer=False)
+    out = tmp_path / "out"
+    assert [p.name for p in out.glob("**/*.pdf")] == [calls[0].name]  # second one deleted
+    assert _pdfs_with_secret(out) == []
+
+
+def test_an_error_on_the_second_file_leaves_the_first_clean(tmp_path):
+    store, job = _two_hidden_documents(tmp_path, two_batches=True)
+    files = store.batch_files(job)
+    second = files[job.batches[1].id]
+    second.write_bytes(second.read_bytes()[:300])  # unreadable
+    with pytest.raises(ExportError):
+        export_job(job, files, {"t1": _sensitive()}, tmp_path / "out", with_layer=False)
+    out = tmp_path / "out"
+    assert len(list(out.glob("**/*.pdf"))) == 1
+    assert _pdfs_with_secret(out) == []
+
+
+def test_a_failed_clear_deletes_that_file_with_a_turkish_message(tmp_path, monkeypatch):
+    from evrakci.pipeline import exporting
+
+    store, job = _two_hidden_documents(tmp_path)
+
+    def broken(path, pages):
+        raise EngineUnavailable("bozuk")
+
+    monkeypatch.setattr(exporting, "strip_text", broken)
+    with pytest.raises(ExportError, match="hassas alan metinden çıkarılamadı; dosya silindi"):
+        export_job(job, store.batch_files(job), {"t1": _sensitive()}, tmp_path / "out",
+                   with_layer=False)
+    assert list((tmp_path / "out").glob("**/*.pdf")) == []

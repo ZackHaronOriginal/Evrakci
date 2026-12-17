@@ -22,10 +22,12 @@ def write_documents(
     stem: str = "belge",
     names: Sequence[str] | None = None,
     progress: Callable[[int, int], None] | None = None,
+    after_write: Callable[[int, Path], None] | None = None,
 ) -> list[Path]:
     """Write one PDF per document and return their paths in order.
 
     Files are named `names[i].pdf`, or `{stem}_001.pdf`, `_002.pdf`, ... by default.
+    `after_write(i, path)` runs on each file as soon as it is saved, before `progress`.
     """
     if not documents:
         return []
@@ -68,6 +70,8 @@ def write_documents(
                 with open(target, "xb") as handle:
                     output.save(handle)
             written.append(target)
+            if after_write:
+                after_write(number - 1, target)
             if progress:  # may raise to stop between files; written files stay complete
                 progress(len(written), len(documents))
     return written

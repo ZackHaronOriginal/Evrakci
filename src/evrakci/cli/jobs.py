@@ -65,6 +65,7 @@ from evrakci.pipeline.select import (
 )
 from evrakci.pipeline.settings import DELETE_AFTER_EXPORT, Settings, SettingsError, load_settings
 from evrakci.pipeline.store import JobStore
+from evrakci.pipeline.templates.label_lists import TemplateMap, lists_of
 from evrakci.pipeline.templates.model import Template, TemplateError, template_revision
 from evrakci.pipeline.templates.read import read_document
 from evrakci.pipeline.templates.values import value_level
@@ -492,11 +493,17 @@ def _layer_note(pdfa: bool, note: str | None) -> str:
     return " (PDF/A-2b)" if pdfa else f" (normal PDF: {note or 'PDF/A doğrulanamadı'})"
 
 
+def _label_lists(args: argparse.Namespace):
+    from evrakci.cli.templates import template_store
+
+    return template_store(args).label_lists()
+
+
 def _job_templates(args: argparse.Namespace, job: Job) -> dict[str, Template | None]:
     from evrakci.cli.templates import template_store
 
     store_ = template_store(args)
-    found: dict[str, Template | None] = {}
+    found: dict[str, Template | None] = TemplateMap(lists=store_.label_lists())
     for application in job.templates:
         if application.template_id and application.template_id not in found:
             try:
@@ -630,7 +637,7 @@ def read_values(args: argparse.Namespace, store: JobStore) -> int:
     reason = engine.available()
     if reason:
         raise UserError(reason)
-    templates: dict[str, Template | None] = {}
+    templates: dict[str, Template | None] = TemplateMap(lists=_label_lists(args))
     documents = compute_documents(job)
     work = [
         (number, document, document_template(job, document)[0])
@@ -698,7 +705,7 @@ def make_plan(args: argparse.Namespace, store: JobStore) -> int:
                       flush=True)
 
             result = read_pages(job, template, page_ids[base:base + PLAN_CHUNK], page_image,
-                                engine, progress=progress)
+                                engine, progress=progress, lists=_label_lists(args))
             failed.update(result.failed)
             store.save(job)
         print(file=sys.stderr)
@@ -709,7 +716,8 @@ def make_plan(args: argparse.Namespace, store: JobStore) -> int:
         return 130
     finally:
         store.save(job)
-    plan = build_plan(job, template, page_ids, {b.id: b.file_name for b in job.batches})
+    plan = build_plan(job, template, page_ids, {b.id: b.file_name for b in job.batches},
+                      _label_lists(args))
     write_plan(plan, args.cikti)
     print(summary_text(plan))
     if failed:  # stored as unreadable; running the command again tries them again
@@ -731,7 +739,7 @@ def apply_plan_file(args: argparse.Namespace, store: JobStore) -> int:
     except (KeyError, TypeError):
         raise PlanError("Plan dosyası bozuk veya eksik.") from None
     template = load_template(template_store(args), str(template_id))
-    result = apply_plan(job, template, plan)
+    result = apply_plan(job, template, plan, _label_lists(args))
     store.save(job)
     print(f"{result.documents} belge, {result.uncertain} belirsiz kesim, "
           f"{result.edited_values} düzenlenmiş değer")
@@ -756,7 +764,7 @@ def _needs_reading(args, job: Job, document: Document, template_id: str, templat
     template = _load_cached(args, template_id, templates)
     if isinstance(template, str):
         return True  # read it, so the reason is recorded and shown
-    return needs_reading(job, document, template)
+    return needs_reading(job, document, template, lists_of(templates))
 
 
 def _read_one(args, store, job, document, template_id, templates, engine) -> str:
@@ -767,12 +775,14 @@ def _read_one(args, store, job, document, template_id, templates, engine) -> str
         return f": {template}"
     try:
         values = read_document(
-            template, len(document.page_ids), _document_pages(store, job, document), engine
+            template, len(document.page_ids), _document_pages(store, job, document), engine,
+            lists_of(templates),
         )
     except (EngineUnavailable, OSError, pdfium.PdfiumError) as error:
         record_read_error(job, document, template_id, str(error))
         return f": {error}"
-    store_reading(job, document, template.id, values, template_revision(template))
+    store_reading(job, document, template.id, values,
+                  template_revision(template, lists_of(templates)))
     values = current_values(job, document)
     names = template.names_by_key()
     summary = ", ".join(f"{names[k]}={v.value or '?'}" for k, v in values.items())

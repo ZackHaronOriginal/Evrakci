@@ -14,6 +14,7 @@ from evrakci.pipeline.cuts import (
 )
 from evrakci.pipeline.job import UNCERTAIN_REASONS, Job, parse_page_id
 from evrakci.pipeline.naming import FORBIDDEN, build_name_kept, unique_names
+from evrakci.pipeline.templates.label_lists import lists_of
 from evrakci.pipeline.templates.model import (
     Template,
     TemplateError,
@@ -76,6 +77,7 @@ def _uncertain(job: Job, pid: str) -> bool:
 
 
 def plan_export(job: Job, templates: Mapping[str, Template | None]) -> list[ExportItem]:
+    lists = lists_of(templates)
     items = []
     file_of = {batch.id: batch.file_name for batch in job.batches}
     invalid: set[int] = set()  # documents whose pattern values lost a forbidden character
@@ -96,7 +98,7 @@ def plan_export(job: Job, templates: Mapping[str, Template | None]) -> list[Expo
         if error:
             item.checks.append(error)
         if template_id is not None:
-            _apply_template(item, job, document, templates.get(template_id))
+            _apply_template(item, job, document, templates.get(template_id), lists)
             if _lost_character(item, templates.get(template_id)):
                 invalid.add(number)
         items.append(item)
@@ -124,7 +126,8 @@ def _lost_character(item: ExportItem, template) -> bool:
     return any(FORBIDDEN.search(item.values.get(variable, "")) for variable in used)
 
 
-def _apply_template(item: ExportItem, job: Job, document: Document, template) -> None:
+def _apply_template(item: ExportItem, job: Job, document: Document, template,
+                    lists=None) -> None:
     if template is None:
         item.checks.append("şablon bulunamadı")
         return
@@ -134,7 +137,8 @@ def _apply_template(item: ExportItem, job: Job, document: Document, template) ->
         item.checks.append("değerler okunmadı")
         return
     source = job.value_sources.get(document.page_ids[0])
-    if source is not None and source.revision and source.revision != template_revision(template):
+    if (source is not None and source.revision
+            and source.revision != template_revision(template, lists)):
         item.checks.append("şablon değişti; yeniden okunmalı")
     by_name = {v.name: stored[v.key] for v in template.variables if v.key in stored}
     item.values = {

@@ -123,6 +123,8 @@ def find_label(
                     if len(phrase) < n:
                         break
                     phrase_key = compare_key(" ".join(w.text for w in phrase), equivalents)
+                    if not phrase_key:  # only punctuation: never a label
+                        continue
                     if abs(len(phrase_key) - len(key)) > allow:
                         continue
                     edits = distance(phrase_key, key)
@@ -192,6 +194,20 @@ def value_region(
     return box if cut is None else (box[0], box[1], box[0] + cut, box[3])
 
 
+def _line_rows(rows: np.ndarray, centre: int, height: int) -> tuple[int, int]:
+    """First and last+1 row of the contiguous run of inked rows around `centre` (the nearest
+    run when the centre row itself is blank); the whole band when no row is inked."""
+    if not rows.size:
+        return 0, height
+    at = int(np.argmin(np.abs(rows - centre)))
+    lo = hi = at
+    while lo > 0 and rows[lo - 1] == rows[lo] - 1:
+        lo -= 1
+    while hi < rows.size - 1 and rows[hi + 1] == rows[hi] + 1:
+        hi += 1
+    return int(rows[lo]), int(rows[hi]) + 1
+
+
 def strip_region(gray: Image.Image, match: LabelMatch, region: Box, gap_px: int) -> Box:
     """The strip of section 4.1: the label's own text line, measured, and as far right as the
     text goes within `region`.
@@ -208,7 +224,7 @@ def strip_region(gray: Image.Image, match: LabelMatch, region: Box, gap_px: int)
         return region
     ink = _ink(gray, band)
     rows = np.flatnonzero(ink.sum(axis=1) > (band[2] - band[0]) * STRIP_ROW_INK)
-    first, last = (int(rows[0]), int(rows[-1]) + 1) if rows.size else (0, ink.shape[0])
+    first, last = _line_rows(rows, (label[1] + label[3]) // 2 - band[1], ink.shape[0])
     top = max(0, band[1] + first - STRIP_PAD_PX)
     bottom = min(gray.size[1], band[1] + last + STRIP_PAD_PX)
     cut = _first_wide_gap(ink[first:last].any(axis=0), gap_px)

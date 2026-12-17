@@ -460,3 +460,74 @@ def test_range_starting_at_a_document_start_has_no_aralik():
     job.add_cut("a/2")
     groups = propose_groups(job, template, job.ordered_page_ids()[2:])
     assert groups[0].start == "manual" and "a/2" not in groups[0].marks
+
+
+# -- shared label lists: the same revision when reading and when comparing --------------------
+
+class LabelFakeEngine(FakeEngine):
+    def read_page(self, image):
+        from evrakci.pipeline.ocr.engine import Word
+
+        return [Word("Şube", (100, 100, 300, 140), 0.9)]
+
+
+def shared_template(tmp_path, variants=("Şube",)):
+    from evrakci.pipeline.templates.label_lists import LabelListStore
+    from evrakci.pipeline.templates.model import Anchor
+
+    lists = LabelListStore(tmp_path)
+    lists.create("Ortak", "", list(variants))
+    template = make_template(keys=("VKN",), extra=())
+    template.add_section("VKN", Section(
+        1, (0, 0, 210, 297), anchor=Anchor([], "Ortak", (1.0, -1.0, 80.0, 6.0))))
+    return template, lists
+
+
+def test_read_pages_stores_the_revision_computed_with_the_lists(tmp_path):
+    template, lists = shared_template(tmp_path)
+    job = job_from_kinds({"a": "pp"})
+    engine = LabelFakeEngine()
+    read_pages(job, template, job.ordered_page_ids(), blank, engine, lists=lists)
+    assert job.page_value_sources["a/0"] == (template.id, template_revision(template, lists))
+    assert job.page_values["a/0"][template.variables[0].key].value == "Metin"
+    # the same lists: nothing is stale; edited list contents: every page is read again
+    assert read_pages(job, template, job.ordered_page_ids(), blank, engine, lists=lists).read == 0
+    lists.add("Ortak", "Birim")
+    assert read_pages(job, template, job.ordered_page_ids(), blank, engine, lists=lists).read == 2
+
+
+def test_plan_and_review_use_the_same_revision(tmp_path):
+    from evrakci.pipeline.plan import PlanError, apply_plan, build_plan
+    from evrakci.pipeline.review import needs_reading
+
+    template, lists = shared_template(tmp_path)
+    job = job_from_kinds({"a": "pp"})
+    ids = job.ordered_page_ids()
+    read_pages(job, template, ids, blank, LabelFakeEngine(), lists=lists)
+    plan = build_plan(job, template, ids, {}, lists)
+    assert plan["template"]["revision"] == template_revision(template, lists)
+    assert plan["template"]["revision"] != template_revision(template)
+    apply_plan(job, template, plan, lists)  # accepted: same lists, same revision
+    document = compute_documents(job)[0]
+    assert not needs_reading(job, document, template, lists)
+    assert needs_reading(job, document, template)  # without the lists the revision differs
+    lists.add("Ortak", "Birim")
+    with pytest.raises(PlanError):
+        apply_plan(job, template, plan, lists)
+    assert needs_reading(job, document, template, lists)
+
+
+def test_export_checks_resolve_lists_through_the_template_map(tmp_path):
+    from evrakci.pipeline.export import plan_export
+    from evrakci.pipeline.plan import apply_plan, build_plan
+    from evrakci.pipeline.templates.label_lists import TemplateMap
+
+    template, lists = shared_template(tmp_path)
+    job = job_from_kinds({"a": "pp"})
+    ids = job.ordered_page_ids()
+    read_pages(job, template, ids, blank, LabelFakeEngine(), lists=lists)
+    apply_plan(job, template, build_plan(job, template, ids, {}, lists), lists)
+    same = TemplateMap({template.id: template}, lists)
+    assert not any("şablon değişti" in c for i in plan_export(job, same) for c in i.checks)
+    lists.add("Ortak", "Birim")
+    assert any("şablon değişti" in c for i in plan_export(job, same.copy()) for c in i.checks)

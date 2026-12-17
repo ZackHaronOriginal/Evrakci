@@ -488,7 +488,7 @@ class DisaAktarScreen(QWidget):
             return
         job = controller.job
         self._job_name = job.name
-        templates = dict(self.templates())
+        templates = self.templates().copy()
         ids = [document_template(job, d)[0] for d in controller.documents()]
         used = {i for i in ids if i is not None and templates.get(i) is not None}
         patterns = {i: templates[i].filename_pattern for i in used}
@@ -1250,7 +1250,7 @@ class DisaAktarScreen(QWidget):
         job = job_from_dict(job_to_dict(controller.job))
         files = controller.store.batch_files(job)
         self._exporting = (controller, job)
-        templates = dict(self.templates())
+        templates = self.templates().copy()
         used = {i for i in (document_template(job, d)[0] for d in controller.documents())
                 if i is not None and templates.get(i) is not None}
         templates = self._effective(job, templates, used)

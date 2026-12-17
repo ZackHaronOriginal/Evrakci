@@ -217,7 +217,7 @@ class JobController(QObject):
     def accept_suggestion(self, document: Document, key: str) -> bool:
         return self._edit("Öneriyi kabul et", lambda j: review.accept_suggestion(j, document, key))
 
-    def apply_group_plan(self, template, plan: dict) -> tuple[ApplyResult | None, str]:
+    def apply_group_plan(self, template, plan: dict, lists=None) -> tuple[ApplyResult | None, str]:
         """Content grouping: the plan applied as one undoable step "Değere göre bölündü".
         Returns (result, "") or (None, the Turkish reason it was refused; nothing changed)."""
         outcome: list[ApplyResult] = []
@@ -225,7 +225,7 @@ class JobController(QObject):
 
         def change(job: Job) -> None:
             try:
-                outcome.append(apply_plan(job, template, plan))
+                outcome.append(apply_plan(job, template, plan, lists))
             except PlanError as error:  # every check comes before the first change
                 refusal.append(str(error))
 

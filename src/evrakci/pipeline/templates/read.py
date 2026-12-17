@@ -14,8 +14,16 @@ from PIL import Image
 
 from evrakci.pipeline.ocr.engine import OcrEngine
 from evrakci.pipeline.ocr.metrics import normalize
-from evrakci.pipeline.render import mm_box_to_pixels
-from evrakci.pipeline.templates.model import Section, Template
+from evrakci.pipeline.render import DPI, mm_box_to_pixels
+from evrakci.pipeline.templates.label_lists import resolved_labels
+from evrakci.pipeline.templates.locate import (
+    Line,
+    find_label,
+    strip_region,
+    text_lines,
+    value_region,
+)
+from evrakci.pipeline.templates.model import Section, Template, TemplateError
 from evrakci.pipeline.templates.shapes import matches, shape_suggestion
 from evrakci.pipeline.templates.values import SectionReading, VariableValue, strip_suffix
 
@@ -31,13 +39,57 @@ def _page_index(section: Section, page_count: int) -> int | None:
     return index if 0 <= index < page_count else None
 
 
+LEADING_DEBRIS = ":-. "  # layout left over from the label, not field values
+REPEATED = "Etiket birden çok yerde bulundu"
+NO_VALUE = "Etiketin yanında yazı yok."
+EDIT_PENALTY = 0.1  # per edit the label match was off
+REPEAT_FACTOR = 0.9  # the label appears more than once in the search area
+
+
+def _read_label(section: Section, number: int, page: Image.Image, lines: list[Line],
+                template: Template, engine: OcrEngine, lists) -> SectionReading:
+    anchor = section.anchor
+    try:
+        labels = resolved_labels(anchor, lists if lists is not None else {})
+    except TemplateError as error:  # shared list not available: never a crash
+        labels = list(anchor.labels)
+        if not labels:
+            return SectionReading(number, "", 0.0, str(error))
+    search = mm_box_to_pixels(section.box_mm, page.size)
+    match = find_label(lines, labels, search, template.equivalents) if search else None
+    if match is None:
+        return SectionReading(number, "", 0.0, "Etiket bulunamadı: " + ", ".join(labels))
+    gray = page.convert("L")
+    if anchor.strip:
+        region = value_region(match, anchor, page.size)
+        if region is not None:
+            region = strip_region(gray, match, region, round(anchor.gap_mm / 25.4 * DPI))
+    else:
+        region = value_region(match, anchor, page.size, gray=gray)
+    result = engine.read_region(page.crop(region)) if region is not None else None
+    text = normalize(result.text).lstrip(LEADING_DEBRIS) if result is not None else ""
+    if not text:
+        return SectionReading(number, "", 0.0, NO_VALUE)
+    confidence = result.confidence * (1 - EDIT_PENALTY * match.edits)
+    if match.count > 1:
+        confidence *= REPEAT_FACTOR
+    return SectionReading(number, text, confidence, REPEATED if match.count > 1 else None)
+
+
 def read_document(
     template: Template,
     page_count: int,
     page_image: Callable[[int], Image.Image],
     engine: OcrEngine,
+    lists=None,
 ) -> dict[str, VariableValue]:
     images: dict[int, Image.Image] = {}
+    page_lines: dict[int, list[Line]] = {}  # page words, OCR'd once per page
+
+    def lines_of(index: int, page: Image.Image) -> list[Line]:
+        if index not in page_lines:
+            page_lines[index] = text_lines(engine.read_page(page))
+        return page_lines[index]
 
     def image(index: int) -> Image.Image:
         if index not in images:
@@ -59,18 +111,22 @@ def read_document(
                 readings.append(SectionReading(number, "", 0.0, NO_PAGE))
                 continue
             page = image(index)
-            box = mm_box_to_pixels(section.box_mm, page.size)
-            if box is None:
-                readings.append(SectionReading(number, "", 0.0, OUTSIDE))
-                continue
-            result = engine.read_region(page.crop(box))
-            text = normalize(result.text)
-            confident = bool(text) and result.confidence >= template.min_confidence
-            problem = None
+            if section.anchor is not None:
+                reading = _read_label(section, number, page, lines_of(index, page),
+                                      template, engine, lists)
+                text, confidence, problem = reading.text, reading.confidence, reading.problem
+            else:
+                box = mm_box_to_pixels(section.box_mm, page.size)
+                if box is None:
+                    readings.append(SectionReading(number, "", 0.0, OUTSIDE))
+                    continue
+                result = engine.read_region(page.crop(box))
+                text, confidence, problem = normalize(result.text), result.confidence, None
+            confident = bool(text) and confidence >= template.min_confidence
             if confident and not matches(text, variable.shapes):
                 confident = False
                 problem = "Biçime uymuyor: " + ", ".join(variable.shapes)
-            reading = SectionReading(number, text, result.confidence, problem)
+            reading = SectionReading(number, text, confidence, problem)
             readings.append(reading)
             if confident:
                 chosen = reading

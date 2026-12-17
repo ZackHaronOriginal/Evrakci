@@ -47,6 +47,7 @@ from evrakci.pipeline.review import (
     store_reading,
 )
 from evrakci.pipeline.runs import VoteLine, document_vote
+from evrakci.pipeline.templates.label_lists import lists_of
 from evrakci.pipeline.templates.model import Template, template_revision
 from evrakci.pipeline.templates.read import read_document
 from evrakci.ui import icons, refusals, theme
@@ -1883,6 +1884,7 @@ class DegerlerScreen(QWidget):
         engine = self._engine()
         job = controller.job
         templates = self.templates()
+        lists = lists_of(templates)
         files = controller.store.batch_files(job)
         rotations = dict(job.rotations)
         work = []
@@ -1892,7 +1894,7 @@ class DegerlerScreen(QWidget):
                 continue
             template = templates.get(template_id)
             if only_missing and template is not None and not needs_reading(job, document,
-                                                                           template):
+                                                                           template, lists):
                 continue
             work.append((document, template_id, templates.get(template_id)))
         results: list = []  # filled by the worker; kept even when the read is cancelled
@@ -1918,9 +1920,10 @@ class DegerlerScreen(QWidget):
                     return render_page(files[batch_id], page, rotations.get(pid, 0))
 
                 try:
-                    values = read_document(template, len(document.page_ids), page_image, engine)
+                    values = read_document(template, len(document.page_ids), page_image, engine,
+                                           lists)
                     results.append((document, template_id, values, None,
-                                    template_revision(template)))
+                                    template_revision(template, lists)))
                 except (EngineUnavailable, OSError, pdfium.PdfiumError) as error:
                     results.append((document, template_id, None, str(error), ""))
             progress(len(work), len(work))

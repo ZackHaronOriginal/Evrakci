@@ -865,7 +865,7 @@ class YukleScreen(QWidget):
     def _templates(self) -> dict:
         found = getattr(self.window_, "template_map", None)
         try:
-            return dict(found()) if found is not None else {}
+            return found().copy() if found is not None else {}
         except Exception:  # noqa: BLE001 - a template that cannot be read is not Yükle's error
             return {}
 

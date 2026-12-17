@@ -1,3 +1,4 @@
+import pytest
 from conftest import needs_tesseract
 from fakes import render_line
 from PIL import Image
@@ -214,3 +215,163 @@ def test_empty_shapes_change_nothing():
     engine = SizeEngine({sa: ("whatever", 0.95)})
     value = read_by_name(template(a, b), 1, blank, engine)["Ünvan"]
     assert value.value == "whatever" and not value.flagged and engine.calls == 1
+
+
+# -- label sections ---------------------------------------------------------------------------
+
+from evrakci.pipeline.ocr.engine import Word  # noqa: E402
+from evrakci.pipeline.templates.label_lists import LabelListStore  # noqa: E402
+from evrakci.pipeline.templates.model import Anchor  # noqa: E402
+
+
+class LabelEngine:
+    """Fixed page words; every region read answers `region_text`."""
+
+    name = "fake"
+
+    def __init__(self, words, region_text=("Örnek A.Ş.", 0.9)):
+        self.words = words
+        self.region_text = region_text
+        self.page_calls = 0
+        self.regions = []
+
+    def available(self):
+        return None
+
+    def read_page(self, image):
+        self.page_calls += 1
+        return list(self.words)
+
+    def read_region(self, image):
+        self.regions.append(image.size)
+        return Reading(*self.region_text)
+
+
+def w(text, x, y, width=200):
+    return Word(text, (x, y, x + width, y + 40), 0.9)
+
+
+def label_template(*labels, shared=None, search=(0.0, 0.0, 210.0, 297.0), strip=False,
+                   extra_sections=()):
+    t = Template(id="t", name="T")
+    t.add_variable("Ünvan")
+    t.add_section("Ünvan", Section(
+        1, search, anchor=Anchor(list(labels), shared, (1.0, -1.0, 80.0, 6.0), strip=strip)))
+    for s in extra_sections:
+        t.add_section("Ünvan", s)
+    return t
+
+
+def test_label_section_reads_the_region_next_to_the_label():
+    engine = LabelEngine([w("Şube", 300, 400, 120), w("Ünvanı:", 430, 400, 180)])
+    t = label_template("Şube Ünvanı:")
+    value = read_by_name(t, 1, blank, engine)["Ünvan"]
+    assert value.value == "Örnek A.Ş." and not value.flagged and value.section == 0
+    assert engine.page_calls == 1 and len(engine.regions) == 1
+    assert value.readings[0].problem is None
+
+
+def test_page_words_are_read_once_per_page_for_every_label_section():
+    engine = LabelEngine([w("Şube", 300, 400, 120)], ("", 0.0))
+    t = label_template("Şube")
+    t.add_variable("Adres")
+    t.add_section("Adres", Section(1, (0.0, 0.0, 210.0, 297.0),
+                                   anchor=Anchor(["Şube"], None, (1.0, -1.0, 80.0, 6.0))))
+    t.add_section("Adres", Section(2, (0.0, 0.0, 210.0, 297.0),
+                                   anchor=Anchor(["Şube"], None, (1.0, -1.0, 80.0, 6.0))))
+    read_document(t, 2, blank, engine)
+    assert engine.page_calls == 2  # one per page index, not per section
+
+
+def test_box_only_template_never_reads_the_page():
+    class NoPage(SizeEngine):
+        def read_page(self, image):
+            raise AssertionError("read_page must not run")
+
+    engine = NoPage({(px(50) - px(10), px(20) - px(10)): ("Örnek", 0.95)})
+    read_by_name(template(Section(1, (10.0, 10.0, 50.0, 20.0))), 1, blank, engine)
+
+
+def test_missing_label_falls_through_to_the_next_section():
+    engine = LabelEngine([w("Başka", 300, 400)], ("Kutu", 0.95))
+    t = label_template("Şube", extra_sections=[Section(1, (10.0, 10.0, 50.0, 20.0))])
+    value = read_by_name(t, 1, blank, engine)["Ünvan"]
+    assert value.value == "Kutu" and value.section == 1
+    assert value.readings[0].problem == "Etiket bulunamadı: Şube"
+    assert value.readings[0].confidence == 0.0
+
+
+def test_empty_region_is_reported_and_leading_debris_dropped():
+    engine = LabelEngine([w("Şube", 300, 400)], ("", 0.0))
+    value = read_by_name(label_template("Şube"), 1, blank, engine)["Ünvan"]
+    assert value.flagged and value.readings[0].problem == "Etiketin yanında yazı yok."
+    engine = LabelEngine([w("Şube", 300, 400)], (": - Örnek", 0.9))
+    assert read_by_name(label_template("Şube"), 1, blank, engine)["Ünvan"].value == "Örnek"
+    engine = LabelEngine([w("Şube", 300, 400)], (" : ", 0.9))
+    value = read_by_name(label_template("Şube"), 1, blank, engine)["Ünvan"]
+    assert value.readings[0].problem == "Etiketin yanında yazı yok."
+
+
+def test_edits_and_repeats_lower_the_confidence():
+    engine = LabelEngine([w("Şube", 300, 400)], ("Örnek", 1.0))
+    t = label_template("Şubee")  # key of 5: one edit allowed, "Şube" is one off
+    reading = read_by_name(t, 1, blank, engine)["Ünvan"].readings[0]
+    assert reading.confidence == pytest.approx(0.9)
+    engine = LabelEngine([w("Şube", 300, 400), w("Şube", 300, 900)], ("Örnek", 1.0))
+    value = read_by_name(label_template("Şube"), 1, blank, engine)["Ünvan"]
+    assert value.readings[0].confidence == pytest.approx(0.9)
+    assert value.readings[0].problem == "Etiket birden çok yerde bulundu"
+    assert value.value == "Örnek"  # still usable
+
+
+def test_search_area_limits_the_label():
+    engine = LabelEngine([w("Şube", 300, 400)])
+    t = label_template("Şube", search=(150.0, 0.0, 210.0, 100.0))  # the word is at x=25 mm
+    assert read_by_name(t, 1, blank, engine)["Ünvan"].flagged
+
+
+def test_shapes_and_suffixes_apply_to_label_readings():
+    t = label_template("Şube")
+    t.add_suffix("Şubesi")
+    t.set_strip_suffixes("Ünvan", True)
+    engine = LabelEngine([w("Şube", 300, 400)], ("Örnek Şubesi", 0.95))
+    assert read_by_name(t, 1, blank, engine)["Ünvan"].value == "Örnek"
+    t.add_shape("Ünvan", "####")
+    value = read_by_name(t, 1, blank, engine)["Ünvan"]
+    assert value.flagged and value.readings[0].problem.startswith("Biçime uymuyor")
+
+
+def test_shared_name_without_lists_is_not_found_not_a_crash(tmp_path):
+    engine = LabelEngine([w("Şube", 300, 400)])
+    t = label_template(shared="Ortak")
+    value = read_by_name(t, 1, blank, engine)["Ünvan"]
+    assert value.flagged and "Ortak" in value.readings[0].problem
+    lists = LabelListStore(tmp_path)
+    lists.create("Ortak", "", ["Şube"])
+    assert read_document(t, 1, blank, engine, lists)[t.variables[0].key].value == "Örnek A.Ş."
+
+
+def test_engine_without_words_is_not_found():
+    engine = LabelEngine([])
+    value = read_by_name(label_template("Şube"), 1, blank, engine)["Ünvan"]
+    assert value.flagged and value.readings[0].problem == "Etiket bulunamadı: Şube"
+
+
+@needs_tesseract
+def test_one_label_section_reads_the_label_at_two_positions():
+    from PIL import ImageDraw, ImageFont
+
+    from evrakci.pipeline.ocr.synthetic import find_font
+    from evrakci.pipeline.ocr.tesseract import TesseractEngine
+
+    font = ImageFont.truetype(str(find_font()), 48)
+    pages = []
+    for x, y, value in ((250, 500, "Gebze Şubesi"), (700, 1700, "Darıca Şubesi")):
+        img = Image.new("L", A4, 255)
+        ImageDraw.Draw(img).text((x, y), f"Şube Ünvanı: {value}", fill=0, font=font)
+        pages.append(img)
+    t = label_template("Şube Ünvanı:")
+    got = read_document(t, 1, lambda _i: pages[0], TesseractEngine())
+    other = read_document(t, 1, lambda _i: pages[1], TesseractEngine())
+    key = t.variables[0].key
+    assert "Gebze" in got[key].value and "Darıca" in other[key].value

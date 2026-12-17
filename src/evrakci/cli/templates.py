@@ -345,7 +345,8 @@ def test_template(args, _jobs) -> int:
         raise UserError(f"PDF açılamadı: {args.ornek.name}") from None
     try:
         with PageRenderer(args.ornek) as pages:  # the PDF is opened once for every page
-            values = read_document(template, page_count, pages.render, engine)
+            values = read_document(template, page_count, pages.render, engine,
+                                   template_store(args).label_lists())
     except (pdfium.PdfiumError, OSError) as error:
         raise UserError(f"Örnek belge okunamadı: {args.ornek.name} ({error})") from None
     print(f"{template.name}: {args.ornek.name} ({page_count} sayfa)")

@@ -90,7 +90,7 @@ def store_reading(
     record_values(job, document, template_id, values, revision)
 
 
-def needs_reading(job: Job, document: Document, template: Template) -> bool:
+def needs_reading(job: Job, document: Document, template: Template, lists=None) -> bool:
     """True when the document has no values for this template as it is now.
 
     That is: never read, read from other pages or another template, read with an older
@@ -103,4 +103,5 @@ def needs_reading(job: Job, document: Document, template: Template) -> bool:
     if any(v.key not in values for v in template.variables):
         return True
     source = job.value_sources.get(document.page_ids[0])
-    return bool(source and source.revision) and source.revision != template_revision(template)
+    return (bool(source and source.revision)
+            and source.revision != template_revision(template, lists))

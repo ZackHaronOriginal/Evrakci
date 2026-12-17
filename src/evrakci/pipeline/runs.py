@@ -61,13 +61,14 @@ def read_pages(
     engine: OcrEngine,
     progress: Callable[[int, int], None] | None = None,
     should_stop: Callable[[], bool] | None = None,
+    lists=None,
 ) -> ReadResult:
     """Read each page as a one-page document into `job.page_values`. Pages already read with
     this template and revision are skipped, so a stopped run resumes. A page that cannot be
     read (its file, the PDF or the engine fails) is stored as unreadable without a source, so
     the next run tries it again; the run goes on. Whether the engine is there at all is the
     caller's check (`engine.available()`), made once before."""
-    source = (template.id, template_revision(template))
+    source = (template.id, template_revision(template, lists))
     total, read = len(page_ids), 0
     failed: dict[str, str] = {}
     for number, pid in enumerate(page_ids, 1):
@@ -76,7 +77,8 @@ def read_pages(
         if job.page_value_sources.get(pid) != source:
             try:
                 image = page_image(pid)
-                values = read_document(template, 1, lambda _, image=image: image, engine)
+                values = read_document(template, 1, lambda _, image=image: image, engine,
+                                    lists)
             except (OSError, pdfium.PdfiumError, EngineUnavailable, RuntimeError) as error:
                 failed[pid] = f"Sayfa okunamadı: {error}"
                 job.page_values[pid] = _unreadable(template, failed[pid])

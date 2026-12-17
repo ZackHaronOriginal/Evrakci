@@ -39,6 +39,7 @@ from PySide6.QtWidgets import (
 
 from evrakci import __version__
 from evrakci.pipeline.store import JobFileError, JobStore, default_root
+from evrakci.pipeline.templates.label_lists import TemplateMap
 from evrakci.pipeline.templates.model import TemplateError, template_from_dict, template_to_dict
 from evrakci.pipeline.templates.store import TemplateStore
 from evrakci.ui import actions, icons, kontrol_empty, motion, ocr_engine, refusals, style, theme
@@ -1280,7 +1281,7 @@ class MainWindow(QMainWindow):
         return self.yukle.controller
 
     def template_map(self) -> dict:
-        found = {}
+        found = TemplateMap(lists=self.template_store.label_lists())
         damaged: list[str] = []
         for template in self.template_store.list(damaged.append):
             found[template.id] = template

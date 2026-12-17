@@ -29,6 +29,7 @@ from evrakci.pipeline.ocr.engine import EngineUnavailable
 from evrakci.pipeline.plan import build_plan, summary_text
 from evrakci.pipeline.render import render_page
 from evrakci.pipeline.runs import failed_text, read_pages
+from evrakci.pipeline.templates.label_lists import lists_of
 from evrakci.pipeline.templates.model import Template, template_revision
 from evrakci.ui import theme
 from evrakci.ui.controller import JobController
@@ -49,6 +50,7 @@ class GroupDialog(QDialog):
         m = theme.manager()
         self.controller = controller
         self._templates = dict(templates)
+        self._lists = lists_of(templates)  # shared label lists, for reading and revisions
         self._page_ids = list(page_ids)
         self._engine_factory = engine
         self.plan: dict | None = None
@@ -180,7 +182,7 @@ class GroupDialog(QDialog):
             if reason:
                 raise EngineUnavailable(reason)
             result = read_pages(copy, template, page_ids, page_image, engine,
-                                progress=progress, should_stop=stop.is_set)
+                                progress=progress, should_stop=stop.is_set, lists=self._lists)
             failed.update(result.failed)
             return not stop.is_set()
 
@@ -206,7 +208,7 @@ class GroupDialog(QDialog):
         template = self.template()
         if copy is None or template is None:
             return
-        source = (template.id, template_revision(template))
+        source = (template.id, template_revision(template, self._lists))
         read = [pid for pid in self._page_ids if copy.page_value_sources.get(pid) == source
                 and pid in copy.page_values]
         # Pages that failed are kept as unreadable, without a source: the next read retries them.
@@ -226,7 +228,8 @@ class GroupDialog(QDialog):
             return
         template = self.template()
         job = self.controller.job
-        plan = build_plan(job, template, self._page_ids, {b.id: b.file_name for b in job.batches})
+        plan = build_plan(job, template, self._page_ids, {b.id: b.file_name for b in job.batches},
+                          self._lists)
         self.plan = plan
         self.summary.setText(summary_text(plan))
         if self._failed:
@@ -253,7 +256,7 @@ class GroupDialog(QDialog):
         template = self.template()
         if template is None or self.plan is None or self.running():
             return
-        result, refusal = self.controller.apply_group_plan(template, self.plan)
+        result, refusal = self.controller.apply_group_plan(template, self.plan, self._lists)
         if result is None:
             self.error.setText(refusal or "Değişiklik uygulanamadı.")
             return

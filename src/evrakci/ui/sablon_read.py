@@ -100,6 +100,7 @@ class ReadInput:
     files: dict[str, Path]
     rotations: dict[str, int]
     engine: object
+    lists: object = None  # the shared label lists (resolved while reading)
 
 
 def read_examples(job: ReadInput, numbers: list[int],
@@ -122,7 +123,8 @@ def read_examples(job: ReadInput, numbers: list[int],
             return render_page(job.files[batch_id], page, job.rotations.get(pid, 0),
                                dpi=READ_DPI)
 
-        out[number] = read_document(job.template, len(page_ids), page_image, engine)
+        out[number] = read_document(job.template, len(page_ids), page_image, engine,
+                                  job.lists)
     if progress is not None:
         progress(len(numbers), len(numbers))
     return out

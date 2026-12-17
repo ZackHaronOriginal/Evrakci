@@ -1034,7 +1034,7 @@ class SablonScreen(LiveReads, Syncing, WeakExamples, TemplateFiles, QWidget):
         save and the read follow after a short pause, and the same box again merges the undo."""
         self.message.setText("")
         before = template_to_dict(self.template)
-        revision = template_revision(self.template)
+        revision = template_revision(self.template, self.store.label_lists())
         try:
             change(self.template)
         except TemplateError as error:
@@ -1048,16 +1048,17 @@ class SablonScreen(LiveReads, Syncing, WeakExamples, TemplateFiles, QWidget):
                 self._touched()
             else:
                 self._saved()
-            if template_revision(self.template) != revision:
+            if template_revision(self.template, self.store.label_lists()) != revision:
                 self._read_timer.start()  # what is read changed (a box, a page, the order)
         return True
 
     def _restore(self, data: dict, refresh: bool = True) -> None:
-        revision = template_revision(self.template) if self.template is not None else ""
+        revision = (template_revision(self.template, self.store.label_lists())
+                    if self.template is not None else "")
         self.template = template_from_dict(data)
         if refresh:
             self._saved()
-            if template_revision(self.template) != revision:
+            if template_revision(self.template, self.store.label_lists()) != revision:
                 self._read_timer.start()
 
     def _touched(self) -> None:

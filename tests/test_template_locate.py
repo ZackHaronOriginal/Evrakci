@@ -202,3 +202,20 @@ def test_strip_on_a_blank_line_keeps_the_band():
 def test_match_box_is_the_phrase_box(text):
     ls = lines(row(text, 120, 250))
     assert find_label(ls, ["Ünvanı"]).box[:2] == (120, 250)
+
+
+def test_punctuation_only_word_never_matches_a_label():
+    lines = text_lines([word(":", 100, 100, 20), word("-", 200, 100, 20)])
+    assert find_label(lines, ["a", "ab"]) is None
+    assert find_label(lines, [":"]) is None
+
+
+def test_strip_ignores_a_stray_line_separated_by_blank_rows():
+    img, d = page()
+    d.rectangle((300, 400, 600, 440), fill=0)  # label
+    d.rectangle((650, 412, 1100, 436), fill=0)  # the value line
+    d.rectangle((650, 443, 1100, 445), fill=0)  # stray ink inside the widened band (label +-6 px)
+    m = match_at((300, 400, 600, 440))
+    region = value_region(m, anchor((1.0, -1.0, 80.0, 6.0)), img.size)
+    box = strip_region(img, m, region, round(8 / 25.4 * DPI))
+    assert box[3] == 436 + 1 + 2 and box[1] == 412 - 2

@@ -46,7 +46,7 @@ def _shown(value: VariableValue) -> str:
 
 
 def build_plan(job: Job, template: Template, page_ids: Sequence[str],
-               batch_names: Mapping[str, str]) -> dict:
+               batch_names: Mapping[str, str], lists=None) -> dict:
     """The plan for `page_ids` (their page values must be read already). Changes nothing."""
     groups = propose_groups(job, template, page_ids)
     required = {v.name for v in template.variables if v.required}
@@ -57,7 +57,7 @@ def build_plan(job: Job, template: Template, page_ids: Sequence[str],
         "job_id": job.id, "job_state": job_state(job),
         "created": datetime.now().isoformat(timespec="seconds"),
         "template": {"id": template.id, "name": template.name,
-                     "revision": template_revision(template)},
+                     "revision": template_revision(template, lists)},
         "variables": {v.key: {"name": v.name, "group_key": v.group_key}
                       for v in template.variables},
         "pages": [{
@@ -130,7 +130,8 @@ def _staff_only(job: Job) -> Job:
     return dataclasses.replace(job, group_marks=staff)
 
 
-def _checked_groups(job: Job, template: Template, plan: dict) -> list[tuple[list[str], dict]]:
+def _checked_groups(job: Job, template: Template, plan: dict,
+                    lists=None) -> list[tuple[list[str], dict]]:
     """All of the plan's checks; returns [(group page ids, group dict)]."""
     _check_header(plan)
     try:
@@ -141,7 +142,7 @@ def _checked_groups(job: Job, template: Template, plan: dict) -> list[tuple[list
             raise PlanError("Bu plan başka bir iş için oluşturulmuş.")
         if stored["id"] != template.id:
             raise PlanError("Plan başka bir şablonla oluşturulmuş.")
-        if stored["revision"] != template_revision(template):
+        if stored["revision"] != template_revision(template, lists):
             raise PlanError("Şablon plan oluşturulduktan sonra değişti; planı yeniden oluşturun.")
         if plan["job_state"] != job_state(job):
             raise PlanError("İş plan oluşturulduktan sonra değişti; planı yeniden oluşturun.")
@@ -230,11 +231,11 @@ def _group_values(template: Template, job: Job, pages: list[str],
     return values
 
 
-def apply_plan(job: Job, template: Template, plan: dict) -> ApplyResult:
+def apply_plan(job: Job, template: Template, plan: dict, lists=None) -> ApplyResult:
     """Write the plan into the job: apply the template, store the cuts as group marks and the
     voted (or edited) values on the documents. Every check comes first; a refusal changes
     nothing."""
-    groups = _checked_groups(job, template, plan)
+    groups = _checked_groups(job, template, plan, lists)
     marks = _group_marks(job, groups)
     try:
         values = {tuple(pages): _group_values(template, job, pages, group)
@@ -250,6 +251,6 @@ def apply_plan(job: Job, template: Template, plan: dict) -> ApplyResult:
         if stored is None:
             continue
         edited += sum(1 for v in stored.values() if v.edited)
-        store_reading(job, document, template.id, stored, template_revision(template))
+        store_reading(job, document, template.id, stored, template_revision(template, lists))
     uncertain = sum(1 for m in marks.values() if m.reason in UNCERTAIN_REASONS)
     return ApplyResult(len(groups), uncertain, edited)

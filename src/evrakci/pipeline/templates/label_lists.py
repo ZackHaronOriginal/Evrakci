@@ -191,6 +191,26 @@ def used_by(name: str, templates: Iterable[Template] | object) -> list[str]:
                for v in t.variables for s in v.sections))
 
 
+class TemplateMap(dict):
+    """Loaded templates by id, carrying the shared label lists they were loaded with, so
+    every place that compares revisions (export checks, reading, plans) resolves them the
+    same way without a new parameter."""
+
+    def __init__(self, items=(), lists=None):
+        super().__init__(items)
+        self.lists = lists
+
+    def copy(self):
+        return TemplateMap(self, self.lists)
+
+    __copy__ = copy
+
+
+def lists_of(templates) -> LabelListStore | None:
+    """The shared label lists a template mapping carries (None for a plain dict)."""
+    return getattr(templates, "lists", None)
+
+
 def resolved_labels(anchor: Anchor, lists: LabelListStore | Mapping[str, LabelList]) -> list[str]:
     """The anchor's own labels, then the shared list's variants, duplicates (by comparison
     key) dropped, in that order."""

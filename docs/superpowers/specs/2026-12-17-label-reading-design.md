@@ -33,6 +33,8 @@ Owner answers of 2026-12-17 are folded in (§0); questions still open are in §1
   between them. Whether either may split a document is still open (§11 Q2).
 - **Hüviyet stays optional.** No conditional "required unless" rule.
 - **Trial first.** Label finding is measured on a few real scans before building (§12).
+- **Label lists: both shared and per template.** A shared list per field type holds the general variants everyone
+  uses; each template adds the variants only it needs (§3.3).
 
 ---
 
@@ -123,7 +125,27 @@ The section's confidence is the region reading's confidence, so `min_confidence`
 work unchanged. A label match with edits lowers it: `confidence × (1 − 0.1 × edits)`, so a doubtful label never
 yields a confident value.
 
-### 3.3 Template revision and compatibility
+### 3.3 Shared and per-template label lists (owner decision)
+
+- **Shared lists** ("Ortak etiket listeleri") live outside any template, next to the templates in the user's data
+  folder (`etiket_listeleri.json`, written like the template store: temp file, then replace). Each list has a
+  user-given name, the field type (e.g. "Ünvan", "Adres"), and its variants. The code ships none: an empty file
+  until people add lists.
+- **A label section** keeps its own `labels` (variants only this template needs) and may name one shared list
+  (`Anchor.shared: str | None`). The labels searched are the union of both, longest first, duplicates (by
+  comparison key) dropped.
+- **Revision.** `template_revision` includes the *resolved* variants (own + shared contents), so adding a variant to
+  a shared list re-reads pages of every template that uses it, and only those.
+- **Moving templates between machines.** `sablon disa-aktar` embeds a copy of each shared list the template uses;
+  `sablon ice-aktar` adds missing lists, and for a list that exists with other variants asks to merge (CLI:
+  `--birlestir`/`--atla`) instead of overwriting either.
+- **Deleting a shared list** that templates still use is refused, naming those templates.
+- **CLI:** `etiket-listesi olustur AD --tur Ünvan`, `etiket-listesi ekle AD "Şube ünvanı"`,
+  `etiket-listesi kaldir AD N`, `etiket-listesi listele [AD]`, `etiket-listesi sil AD`; `sablon etiket … --ortak AD`.
+- **Window:** in the Şablonlar section editor, next to **Etiketler**, an **"Ortak liste"** drop-down and a
+  **"Düzenle…"** button opening a small dialog for that list (same pattern as "Gruplama…"); no new screen.
+
+### 3.4 Template revision and compatibility
 
 - `template_revision` includes the anchor (labels, range, strip, gap, ink): changing them changes what is read,
   so pages read before are read again by grouping and "Yalnızca eksikleri oku".
@@ -291,15 +313,13 @@ All with synthetic pages (`samples/synthetic/`, the `synthetic.py` helper), neve
 ## 11. Open questions for the owner
 
 Answered on 2026-12-17 (see §0): range instead of a side (was part of §3), suffixes in the output (Q1), the file
-named from yeni ünvan (Q2, first half), hüviyet optional (Q4), trial first (Q6).
+named from yeni ünvan (Q2, first half), hüviyet optional (Q4), label lists shared and per template (Q5), trial
+first (Q6).
 
 - **Q2 (second half) Eski/yeni ünvan and splitting.** May a change in eski or yeni ünvan start a new document
   (mark it as a grouping key), or are they only voted and used for naming?
 - **Q3 Sensitive areas.** Is reading the value only from the strip enough, or should those areas also be left out
   of (blanked in) the searchable text layer of the exported PDF, so their text cannot be searched or copied?
-- **Q5 Label lists.** Type the label variants inside each template (this design), or keep one shared list per field
-  name (e.g. every template's "Ünvan" uses the same variants)? Shared is less typing across many templates but is a
-  second place where field knowledge lives and changes every template at once.
 
 ## 12. Trial before building (owner said yes)
 

@@ -180,6 +180,28 @@ evrakci is oku <id>                                               # read every t
 
 Templates can be shared between PCs with `sablon disa-aktar` / `sablon ice-aktar`.
 
+### Reading by label, value shapes, shared label lists
+
+A section can look for a **label** on the page and read the value next to it, so the value
+need not be at the same spot on every document. Optional value **shapes** (`#` digit, `@` letter,
+`+` one or more) flag readings that do not fit, and listed **suffixes** are removed from stored values.
+
+```bash
+evrakci etiket-listesi olustur "Ünvanlar" --tur Ünvan             # a list shared by templates
+evrakci etiket-listesi ekle "Ünvanlar" "Şube ünvanı"
+evrakci sablon etiket <sablon> "Firma Ünvanı" 1 --etiket "Ünvanı" --ortak "Ünvanlar" --sag
+evrakci sablon etiket <sablon> "Firma Ünvanı" 1 --aralik 1 -1 80 5 --serit --hassas
+evrakci sablon etiket <sablon> "Firma Ünvanı" 1 --kaldir          # back to a plain box
+evrakci sablon bicim <sablon> "Sicil No" ekle "####"              # also: kaldir N, listele
+evrakci sablon ek <sablon> ekle "ŞUBESİ"                         # suffixes to remove (kaldir N, listele)
+evrakci sablon ek <sablon> "Firma Ünvanı" acik                   # apply them to this variable
+evrakci sablon firma-adi <sablon> "Firma Ünvanı" acik            # this variable names a firm
+evrakci sablon ice-aktar paylas.json --birlestir                  # or --atla for a list that differs
+evrakci etiket-listesi listele                                    # also: kaldir AD N, sil AD
+```
+
+`sablon test` also prints where each label was found and the region read, in mm.
+
 ### Grouping by content (değere göre bölme)
 
 For scans with one page per PDF where a new document starts when a value on the page changes

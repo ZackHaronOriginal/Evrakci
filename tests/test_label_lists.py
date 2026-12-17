@@ -119,3 +119,50 @@ def test_export_without_shared_list_refused(tmp_path):
     t = _template(src, "T", "Yok")
     with pytest.raises(TemplateError, match="Ortak etiket listesi yok"):
         src.export(t.id, tmp_path / "x.json")
+
+
+def test_put_replaces_or_adds_and_merge_keeps_existing_first(tmp_path):
+    from evrakci.pipeline.templates.label_lists import LabelList, merge_lists
+
+    lists = LabelListStore(tmp_path)
+    lists.put(LabelList("L", "Ünvan", ["Ünvan"]))
+    lists.put(LabelList("M", "", ["Adres"]))
+    lists.put(LabelList("l", "Ünvan", ["Firma"]))  # same name (Turkish case): replaced
+    assert [(x.name, x.variants) for x in lists.all()] == [("l", ["Firma"]), ("M", ["Adres"])]
+    merged = merge_lists(LabelList("L", "Ünvan", ["Ünvan", "Firma"]),
+                         LabelList("L", "", ["firma", "Sahibi"]))
+    assert merged.name == "L" and merged.kind == "Ünvan"
+    assert merged.variants == ["Ünvan", "Firma", "Sahibi"]
+
+
+def test_import_writes_lists_before_template_and_refuses_unknown_list(tmp_path):
+    src = TemplateStore(tmp_path / "a")
+    src.label_lists().create("L", "Ünvan", ["Ünvan"])
+    t = _template(src, "T", "L")
+    out = tmp_path / "dis.json"
+    src.export(t.id, out)
+    data = json.loads(out.read_text(encoding="utf-8"))
+    del data["etiket_listeleri"]  # a file that names a list but does not carry it
+    out.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    dst = TemplateStore(tmp_path / "b")
+    with pytest.raises(TemplateError, match="L"):
+        dst.import_file(out)
+    assert dst.list() == [] and dst.label_lists().all() == []
+    dst.label_lists().create("L")  # an existing list is enough
+    assert dst.import_file(out).name == "T"
+
+
+def test_import_keeps_no_template_when_the_list_write_fails(tmp_path, monkeypatch):
+    src = TemplateStore(tmp_path / "a")
+    src.label_lists().create("L", "Ünvan", ["Ünvan"])
+    out = tmp_path / "dis.json"
+    src.export(_template(src, "T", "L").id, out)
+    dst = TemplateStore(tmp_path / "b")
+
+    def broken(self, item):
+        raise OSError("disk dolu")
+
+    monkeypatch.setattr(LabelListStore, "put", broken)
+    with pytest.raises(OSError):
+        dst.import_file(out)
+    assert dst.list() == []

@@ -98,6 +98,7 @@ def build_parser() -> argparse.ArgumentParser:
     jobs.add_commands(commands)
     ocr.add_commands(commands)
     templates.add_commands(commands)
+    templates.add_list_commands(commands)
     return parser
 
 

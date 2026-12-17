@@ -25,6 +25,7 @@ from evrakci.pipeline.templates.model import (
     TemplateError,
     template_from_dict,
     template_to_dict,
+    turkish_upper,
 )
 
 LISTS_KEY = "etiket_listeleri"  # only inside an exported file
@@ -284,9 +285,16 @@ class TemplateStore:
         except TemplateError as error:
             raise TemplateError(f"{path.name}: {error}") from None
         template.name = self._unique_name(name)
+        here = self.label_lists()
+        available = {turkish_upper(item.name) for item in [*here.all(), *lists_to_write]}
+        missing = sorted({s.anchor.shared for v in template.variables for s in v.sections
+                          if s.anchor is not None and s.anchor.shared is not None
+                          and turkish_upper(s.anchor.shared) not in available})
+        if missing:
+            raise TemplateError(
+                f"Şablonun kullandığı ortak liste bu makinede ve dosyada yok: "
+                f"{', '.join(missing)}. Hiçbir şey yazılmadı.")
+        for item in lists_to_write:  # the lists first: a template never points at a missing one
+            here.put(item)
         self.save(template)
-        if lists_to_write:
-            here = self.label_lists()
-            for item in lists_to_write:
-                here.put(item)
         return template

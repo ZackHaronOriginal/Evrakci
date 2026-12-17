@@ -30,9 +30,9 @@ from evrakci.pipeline.templates.model import Section, Template, TemplateError
 from evrakci.pipeline.templates.shapes import matches, shape_suggestion
 from evrakci.pipeline.templates.values import SectionReading, VariableValue, strip_suffix
 
-__all__ = ["NO_PAGE", "OUTSIDE", "ExampleWeakness", "SectionReading", "VariableValue",
-           "flagged_count", "read_document", "sensitive_pages", "sensitive_regions", "tried",
-           "weakest_examples"]
+__all__ = ["NO_PAGE", "OUTSIDE", "ExampleWeakness", "LabelFinding", "SectionReading",
+           "VariableValue", "flagged_count", "read_document", "sensitive_pages",
+           "sensitive_regions", "tried", "weakest_examples"]
 
 NO_PAGE = "Bu örnekte böyle bir sayfa yok. Kutunun sayfasını değiştirin."
 OUTSIDE = "Kutu sayfanın dışında. Kutuyu sayfa içine taşıyın."
@@ -48,6 +48,17 @@ REPEATED = "Etiket birden çok yerde bulundu"
 NO_VALUE = "Etiketin yanında yazı yok."
 EDIT_PENALTY = 0.1  # per edit the label match was off
 REPEAT_FACTOR = 0.9  # the label appears more than once in the search area
+
+
+@dataclass(frozen=True)
+class LabelFinding:
+    """Where a label section found its label: reported by `read_document` for `sablon test`."""
+
+    key: str  # the variable's permanent key
+    section: int  # from 0
+    page: int  # from 1, in this document
+    text: str  # the words matched
+    region: Box | None  # the area the value was read from, in pixels (None: nothing to read)
 
 
 def _find(section: Section, page: Image.Image, lines: list[Line], labels: list[str],
@@ -68,8 +79,15 @@ def _value_box(section: Section, match: LabelMatch, page: Image.Image) -> Box | 
     return value_region(match, anchor, page.size, gray=gray)
 
 
+def _matched_text(lines: list[Line], box: Box) -> str:
+    words = [w for line in lines for w in line.words
+             if box[0] <= (w.box[0] + w.box[2]) / 2 <= box[2]
+             and box[1] <= (w.box[1] + w.box[3]) / 2 <= box[3]]
+    return " ".join(w.text for w in sorted(words, key=lambda w: (w.box[1], w.box[0])))
+
+
 def _read_label(section: Section, number: int, page: Image.Image, lines: list[Line],
-                template: Template, engine: OcrEngine, lists) -> SectionReading:
+                template: Template, engine: OcrEngine, lists, report=None) -> SectionReading:
     anchor = section.anchor
     try:
         labels = resolved_labels(anchor, lists if lists is not None else {})
@@ -81,6 +99,8 @@ def _read_label(section: Section, number: int, page: Image.Image, lines: list[Li
     if match is None:
         return SectionReading(number, "", 0.0, "Etiket bulunamadı: " + ", ".join(labels))
     region = _value_box(section, match, page)
+    if report is not None:
+        report(_matched_text(lines, match.box), region)
     result = engine.read_region(page.crop(region)) if region is not None else None
     text = normalize(result.text).lstrip(LEADING_DEBRIS) if result is not None else ""
     if not text:
@@ -97,6 +117,7 @@ def read_document(
     page_image: Callable[[int], Image.Image],
     engine: OcrEngine,
     lists=None,
+    on_label: Callable[[LabelFinding], None] | None = None,
 ) -> dict[str, VariableValue]:
     images: dict[int, Image.Image] = {}
     page_lines: dict[int, list[Line]] = {}  # page words, OCR'd once per page
@@ -127,8 +148,12 @@ def read_document(
                 continue
             page = image(index)
             if section.anchor is not None:
+                def report(text, region, key=variable.key, number=number, index=index):
+                    on_label(LabelFinding(key, number, index + 1, text, region))
+
                 reading = _read_label(section, number, page, lines_of(index, page),
-                                      template, engine, lists)
+                                      template, engine, lists,
+                                      report if on_label is not None else None)
                 text, confidence, problem = reading.text, reading.confidence, reading.problem
             else:
                 box = mm_box_to_pixels(section.box_mm, page.size)

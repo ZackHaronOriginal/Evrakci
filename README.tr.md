@@ -135,6 +135,28 @@ evrakci is oku <no>                                               # şablonlu t�
 
 Şablonlar `sablon disa-aktar` / `sablon ice-aktar` ile başka bilgisayarlara taşınabilir.
 
+### Etiketle okuma, değer biçimleri, ortak etiket listeleri
+
+Bir bölüm sayfada bir **etiketi** arayıp değeri yanından okuyabilir; değerin her belgede aynı
+yerde olması gerekmez. İsteğe bağlı **biçimler** (`#` rakam, `@` harf, `+` bir ya da daha çok)
+uymayan okumaları işaretler, listelenen **ekler** saklanan değerden çıkarılır.
+
+```bash
+evrakci etiket-listesi olustur "Ünvanlar" --tur Ünvan             # şablonların ortak listesi
+evrakci etiket-listesi ekle "Ünvanlar" "Şube ünvanı"
+evrakci sablon etiket <sablon> "Firma Ünvanı" 1 --etiket "Ünvanı" --ortak "Ünvanlar" --sag
+evrakci sablon etiket <sablon> "Firma Ünvanı" 1 --aralik 1 -1 80 5 --serit --hassas
+evrakci sablon etiket <sablon> "Firma Ünvanı" 1 --kaldir          # yeniden düz kutu
+evrakci sablon bicim <sablon> "Sicil No" ekle "####"              # ayrıca: kaldir N, listele
+evrakci sablon ek <sablon> ekle "ŞUBESİ"                         # çıkarılacak ekler (kaldir N, listele)
+evrakci sablon ek <sablon> "Firma Ünvanı" acik                   # ekler bu değişkende uygulanır
+evrakci sablon firma-adi <sablon> "Firma Ünvanı" acik            # bu değişken firmayı adlandırır
+evrakci sablon ice-aktar paylas.json --birlestir                  # ya da --atla (liste farklıysa)
+evrakci etiket-listesi listele                                    # ayrıca: kaldir AD N, sil AD
+```
+
+`sablon test` her etiketin nerede bulunduğunu ve okunan alanı (mm) da yazar.
+
 ### İçeriğe göre bölme (değere göre bölme)
 
 Her sayfası ayrı PDF olan taramalar için: sayfadaki bir değer (örneğin sicil numarası)

@@ -5,6 +5,7 @@
     QT_QPA_PLATFORM=offscreen python tools/screenshots.py matrix --allow OUT_DIR  # report only
     QT_QPA_PLATFORM=offscreen python tools/screenshots.py states OUT_DIR  # A's other states
     QT_QPA_PLATFORM=offscreen python tools/screenshots.py grouping OUT_DIR  # content grouping
+    QT_QPA_PLATFORM=offscreen python tools/screenshots.py labels OUT_DIR  # label reading, 2x
 
 Builds a throwaway job (fake scanned pages, QR separators, two templates, some values that
 need a check) in a temp folder. The matrix mode saves OUT_DIR/<tab>-<theme>-<w>x<h>-<text>.png
@@ -36,7 +37,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
 
 from fakes import empty_page, make_pdf, qr_page, text_page  # noqa: E402
-from PySide6.QtCore import Qt  # noqa: E402
+from PySide6.QtCore import QPoint, Qt  # noqa: E402
+from PySide6.QtGui import QImage, QPainter  # noqa: E402
 from PySide6.QtWidgets import (  # noqa: E402
     QAbstractButton,
     QAbstractItemView,
@@ -515,6 +517,134 @@ def run_grouping(app: QApplication, tmp: Path, out: Path) -> None:
         print(out / f"{name}.png")
 
 
+LABEL_PX = (300, 380, 520, 440)  # the label's words on the example page, 300 dpi
+
+
+class _LabelEngine:
+    """Finds the label at LABEL_PX and reads every crop as the same invented firm name."""
+
+    name = "sahte"
+
+    def available(self):
+        return None
+
+    def read_page(self, _image):
+        from evrakci.pipeline.ocr.engine import Word
+
+        return [Word("Ünvanı", LABEL_PX, 0.95)]
+
+    def read_region(self, _image):
+        from evrakci.pipeline.ocr.engine import Reading
+
+        return Reading("Örnek Ticaret Ltd. Şti.", 0.95)
+
+
+def _label_page():
+    """A page with a label ("Ünvanı") and the value beside it, drawn at LABEL_PX."""
+    from PIL import Image, ImageDraw, ImageFont
+
+    page = Image.new("L", (2480, 3508), 255)  # A4 at 300 dpi
+    draw = ImageDraw.Draw(page)
+    font = ImageFont.truetype("DejaVuSans.ttf", 44)
+    draw.text((LABEL_PX[0], LABEL_PX[1] - 4), "Ünvanı", fill=0, font=font)
+    draw.text((LABEL_PX[2] + 40, LABEL_PX[1] - 4), "Örnek Ticaret Ltd. Şti.", fill=0, font=font)
+    for row in range(6):
+        top = 700 + row * 80
+        draw.rectangle((300, top, 2100 - (row % 3) * 300, top + 24), fill=30)
+    return page
+
+
+def run_labels(app: QApplication, tmp: Path, out: Path) -> None:
+    """Label reading (invented data), saved at twice the pixel density: Şablonlar with
+    "Etikete göre bul" on, a "Dene" result with the found label and the value range, the
+    shared label list dialog and the Gruplama… dialog with "Kaldırılacak ekler". 1366x768,
+    light, 100 %."""
+    manager = theme.manager()
+    manager.set_text_scale(100)
+    manager.set_mode("light")
+    root = tmp / "labels"
+    root.mkdir()
+    pdf = make_pdf(root / "tarama-2026-11-05-0900.pdf", [_label_page(), _label_page()], dpi=300)
+    store = JobStore(root / "jobs")
+    templates = TemplateStore(root / "tpl")
+    template = templates.create("Faaliyet Belgesi")
+    template.add_variable("Firma_Unvani", required=True)
+    template.add_variable("Sicil_No")
+    template.add_suffix("ŞUBESİ")
+    template.add_suffix("LTD. ŞTİ.")
+    templates.save(template)
+    templates.label_lists().create("Ünvanlar", "Ünvan", ("Ünvanı", "Şube ünvanı", "Ticaret ünvanı"))
+    job = store.create_job("Kasım 2026 faaliyet belgeleri", [pdf])
+    window = MainWindow(store, templates, settings_path=root / "ayar.json")
+    window.sablon.engine = _LabelEngine
+    window.resize(1366, 768)
+    window.show()
+    window.yukle.open_job(store.load(job.id))
+    deadline = time.monotonic() + 30
+    while window.controller() is None and time.monotonic() < deadline:
+        QApplication.processEvents()
+        time.sleep(0.01)
+
+    def wait_read() -> None:
+        screen = window.sablon
+        end = time.monotonic() + 30
+        while (screen._read_task is not None or screen._read_timer.isActive()) \
+                and time.monotonic() < end:
+            QApplication.processEvents()
+            time.sleep(0.01)
+        _settle(app, window=window)
+
+    def shoot(widget: QWidget, name: str) -> None:
+        # The window is shot at twice the pixel density (devicePixelRatio 2).
+        size = widget.size() * 2
+        image = QImage(size, QImage.Format.Format_ARGB32)
+        image.setDevicePixelRatio(2.0)
+        image.fill(Qt.GlobalColor.white)
+        painter = QPainter(image)
+        widget.render(painter, QPoint(0, 0))
+        painter.end()
+        image.save(str(out / f"{name}.png"))
+        print(out / f"{name}.png")
+
+    window.tabs.setCurrentIndex(SLUGS.index("sablonlar"))
+    _settle(app, window=window)
+    screen = window.sablon
+    screen.open_template(template.id)
+    wait_read()
+    screen.select_variable("Firma_Unvani")
+    screen.set_example(1)
+    screen.add_box((20.0, 30.0, 80.0, 40.0))
+    wait_read()
+    screen.side.label_mode.setChecked(True)
+    screen.side.label.labels.setPlainText("Ünvanı")
+    screen.side.label.labels.editingFinished.emit()
+    wait_read()
+    screen.side.label.right.click()
+    wait_read()
+    from PySide6.QtWidgets import QScrollArea
+
+    for area in screen.side.findChildren(QScrollArea):
+        area.ensureWidgetVisible(screen.side.label.sensitive)
+    _settle(app, window=window)
+    shoot(window, "sablonlar-etiket")
+
+    dialog = screen.label_dialog
+    dialog.show_list(templates.label_lists().get("Ünvanlar"))
+    dialog.show()
+    _settle(app)
+    shoot(dialog, "etiket-listesi")
+    dialog.hide()
+
+    group = screen.side.grouping
+    group.show()
+    _settle(app)
+    shoot(group, "sablonlar-gruplama-ekler")
+    group.hide()
+    window.close()
+    window.deleteLater()
+    _settle(app)
+
+
 def force_custom_frame() -> None:
     """The custom title band with its caption buttons on every platform (README §3.3: the
     band the owner approved in A, which the Linux build would otherwise replace with the
@@ -527,7 +657,7 @@ def force_custom_frame() -> None:
 def main() -> int:
     force_custom_frame()
     flags = {a for a in sys.argv[1:]
-             if a.startswith("--") or a in ("matrix", "states", "grouping")}
+             if a.startswith("--") or a in ("matrix", "states", "grouping", "labels")}
     args = [a for a in sys.argv[1:] if a not in flags]
     matrix = bool(flags & {"--matrix", "matrix"})
     out = Path(args[0] if args else "docs/screenshots")
@@ -535,6 +665,9 @@ def main() -> int:
     app = QApplication.instance() or QApplication(sys.argv)
     configure_application(app)
     with tempfile.TemporaryDirectory() as tmp:
+        if flags & {"labels", "--labels"}:
+            run_labels(app, Path(tmp), out)
+            return 0
         if flags & {"grouping", "--grouping"}:
             run_grouping(app, Path(tmp), out)
             return 0

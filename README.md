@@ -202,6 +202,32 @@ evrakci etiket-listesi listele                                    # also: kaldir
 
 `sablon test` also prints where each label was found and the region read, in mm.
 
+**In the window (Şablonlar).** Select a box and tick **Etikete göre bul**: the box is now a
+*search area*. Type the label as it appears on the page into **Etiketler** (one wording per
+line), and optionally pick an **Ortak liste**. **Okunacak aralık (mm)** is set with four fields;
+the **Sağında** and **Altında** buttons fill a ready range from the label's measured size. The
+range cannot be dragged on the page yet: only the fields and these two buttons set it. **Dene**
+(or Ctrl+T) outlines the label it found and draws the range it read; if the label is missing it
+says why. Pages are never reordered: searching for a label only decides where the value is.
+
+**Value shapes (Biçimler).** The **Biçimler…** button in Şablonlar opens a variable's shape list
+(`#` digit, `@` letter, `+` one or more). A reading that does not fit is flagged for review.
+
+**Shared label lists (Ortak etiket listeleri).** To write the different spellings of one field's
+label ("Ünvanı", "Şube ünvanı") once and use them in many templates, choose **Ortak liste** and
+**Düzenle…**. Lists travel with an exported template.
+
+**Sensitive area (Hassas alan).** If a section has **Hassas alan** ticked, that area's text stays
+out of the exported PDF's *text layer* (it can't be searched or copied). The page image is
+unchanged: the area looks the same on paper. On a page where the label is not found, no text
+layer is written for that page at all.
+
+There is no ink or colour filter in this build: stamps and seals are only flagged, not filtered.
+
+| | |
+|---|---|
+| ![Search by label and a Dene result](docs/screenshots/label-reading/sablonlar-etiket.png) | ![Shared label list](docs/screenshots/label-reading/etiket-listesi.png) |
+
 ### Grouping by content (değere göre bölme)
 
 For scans with one page per PDF where a new document starts when a value on the page changes
@@ -238,6 +264,16 @@ the window's **Klasör ekle** also takes those in its subfolders.
 |---|---|
 | ![Gruplama ayarları](docs/screenshots/content-grouping/sablonlar-gruplama.png) | ![Değere göre böl](docs/screenshots/content-grouping/kontrol-bol-diyalog.png) |
 | ![Değer kesimleri](docs/screenshots/content-grouping/kontrol-deger-kesimi.png) | ![Oylama](docs/screenshots/content-grouping/degerler-oylama.png) |
+
+**Firm linking (along creation order).** In a template, make a variable **Firma adı** (one
+variable cannot be both a grouping key and a firm name). Splitting cuts documents along the pages'
+creation order; a document is an unbroken run, and time alone never cuts. A page that carries two
+firms' keys, or that joins two firms, is marked uncertain. If an uncertain cut is right, confirm it with **Kesimi onayla** in Kontrol's
+context menu (command line: `evrakci is kesim-onayla <id> 57`); the next split will not flag it
+again. Pages are never reordered. In the Gruplama… settings, **Kaldırılacak ekler** (suffixes such
+as "ŞUBESİ", "LTD. ŞTİ.") are removed from the stored value.
+
+![Suffixes to remove](docs/screenshots/label-reading/sablonlar-gruplama-ekler.png)
 
 ### Review and export
 

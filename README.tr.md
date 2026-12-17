@@ -157,6 +157,31 @@ evrakci etiket-listesi listele                                    # ayrıca: kal
 
 `sablon test` her etiketin nerede bulunduğunu ve okunan alanı (mm) da yazar.
 
+**Pencerede (Şablonlar).** Bir kutuyu seçip **Etikete göre bul**'u işaretleyin: kutu artık bir
+*arama alanıdır*. **Etiketler** kutusuna sayfadaki etiketi yazın (her satıra bir yazılış),
+isterseniz **Ortak liste** seçin. **Okunacak aralık (mm)** dört alanla ayarlanır, **Sağında** ve
+**Altında** düğmeleri etiketin ölçüsüne göre hazır aralık koyar. Aralığı sayfa üzerinde sürükleyip
+değiştirmek henüz yok: yalnızca alanlar ve bu iki düğme. **Dene** (ya da Ctrl+T) bulunan etiketi
+çerçeveler ve okunan aralığı çizer; etiket bulunamazsa nedenini yazar. Sayfalar hiçbir zaman
+yeniden sıralanmaz: etiket aramak yalnızca değerin yerini belirler.
+
+**Biçimler.** Şablonlar'daki **Biçimler…** düğmesi, değişken için biçim listesini açar
+(`#` rakam, `@` harf, `+` bir ya da daha çok). Uymayan okuma kontrol için işaretlenir.
+
+**Ortak etiket listeleri.** Aynı alanın farklı yazılışlarını (örneğin "Ünvanı", "Şube ünvanı")
+bir kez yazıp birçok şablonda kullanmak için **Ortak liste** > **Düzenle…**. Liste, şablon dışa
+aktarılırken birlikte taşınır.
+
+**Hassas alan.** Bölümde **Hassas alan** işaretliyse, o alanın metni dışa aktarılan PDF'in *metin
+katmanına* girmez (aranamaz, kopyalanamaz). Sayfa görüntüsü aynen kalır: alan kağıtta olduğu gibi
+görünür. Etiketi bulunamayan sayfada o sayfanın metin katmanı hiç yazılmaz.
+
+Mürekkep ve renk süzgeci bu sürümde yok: kaşe ve mühürler yalnızca işaretlenir, süzülmez.
+
+| | |
+|---|---|
+| ![Etikete göre bul ve Dene sonucu](docs/screenshots/label-reading/sablonlar-etiket.png) | ![Ortak etiket listesi](docs/screenshots/label-reading/etiket-listesi.png) |
+
 ### İçeriğe göre bölme (değere göre bölme)
 
 Her sayfası ayrı PDF olan taramalar için: sayfadaki bir değer (örneğin sicil numarası)
@@ -194,6 +219,16 @@ PDF'leri alır; penceredeki **Klasör ekle** alt klasörlerdekileri de alır.
 |---|---|
 | ![Gruplama ayarları](docs/screenshots/content-grouping/sablonlar-gruplama.png) | ![Değere göre böl](docs/screenshots/content-grouping/kontrol-bol-diyalog.png) |
 | ![Değer kesimleri](docs/screenshots/content-grouping/kontrol-deger-kesimi.png) | ![Oylama](docs/screenshots/content-grouping/degerler-oylama.png) |
+
+**Firma bağlama (yaratılış sırası boyunca).** Şablonda bir değişkeni **Firma adı** yapın (aynı
+değişken hem gruplama anahtarı hem firma adı olamaz). Bölme, belgeleri sayfaların yaratılış sırası
+boyunca keser; bir belge kesintisiz bir dizidir ve süre tek başına asla kesmez. İki firmanın anahtarını
+birden taşıyan sayfa ve iki firmayı birleştiren sayfa belirsiz işaretlenir. Belirsiz bir kesimi doğruysa
+**Kontrol**'de sağ tık menüsündeki **Kesimi onayla** ile (komut satırı: `evrakci is kesim-onayla <no> 57`)
+onaylayın; bir sonraki bölmede yeniden işaretlenmez. Sayfalar hiçbir zaman yeniden sıralanmaz.
+Gruplama… ayarlarında **Kaldırılacak ekler** ("ŞUBESİ", "LTD. ŞTİ." gibi) saklanan değerden çıkarılır.
+
+![Kaldırılacak ekler](docs/screenshots/label-reading/sablonlar-gruplama-ekler.png)
 
 ### Kontrol ve dışa aktarma
 

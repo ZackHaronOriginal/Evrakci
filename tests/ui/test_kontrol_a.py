@@ -1,6 +1,7 @@
 """Kontrol as direction A draws it: layout, keys, selection, review, delete, loupe, overview,
 inspector, status bar, empty state, persistence and accessible names."""
 
+import pytest
 from fakes import job_from_kinds
 from PIL import Image
 from PySide6.QtCore import QEvent, QItemSelectionModel, QModelIndex, QPoint, QPointF, QRect, Qt
@@ -879,3 +880,15 @@ def test_the_window_and_the_command_line_remove_a_filter_the_same_way(qtbot, tmp
     wait_saved(ctl)
     assert job_to_dict(ctl.job) == job_to_dict(JobStore(root).load(job_id))
     assert job_to_dict(store.load(job_id)) == job_to_dict(JobStore(root).load(job_id))
+
+
+@pytest.mark.action("kontrol.degere_gore_bol")
+def test_v_opens_group_by_value_in_kontrol(qtbot, tmp_path):
+    window = _window(qtbot, tmp_path, show=False)
+    calls = []
+    window.kontrol.group_by_value = lambda: calls.append("grupla")
+    action = window.registry.action("kontrol.degere_gore_bol")
+    assert action.shortcut().toString() == "V"
+    assert action.text().replace("&", "") == "Değere göre böl…"
+    action.trigger()
+    assert calls == ["grupla"]

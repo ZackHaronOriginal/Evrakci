@@ -25,7 +25,7 @@ from contract_helpers import (
     settle,
     slot_texts,
 )
-from PySide6.QtCore import QItemSelectionModel, QModelIndex
+from PySide6.QtCore import QItemSelectionModel, QModelIndex, QTimer
 from PySide6.QtWidgets import QApplication, QLabel, QPushButton
 
 _SAYFA_SEC = "Önce bir sayfa seçin."
@@ -447,6 +447,84 @@ def _feedback_odd_selected(c: Ctx) -> None:
     assert QApplication.focusWidget() is _k(c).timeline
 
 
+# -- V ----------------------------------------------------------------------------------------
+class _ValueEngine:
+    """Reads the given texts, one per page, in order; Kapasite Raporu has two regions on a page
+    and both read the page's text, so the key reads right whichever region comes first."""
+
+    def __init__(self, texts: list[str]) -> None:
+        self.texts = [t for text in texts for t in (text, text)]
+
+    def available(self):
+        return None
+
+    def read_region(self, image):
+        from evrakci.pipeline.ocr.engine import Reading
+
+        return Reading(self.texts.pop(0), 0.95)
+
+
+@helper("pre.kontrol_group_by_value")
+def _pre_group_by_value(c: Ctx) -> None:
+    _restore_stack(c)
+    k, job = _k(c), c.win.controller().job
+    template = next(t for t in c.win.template_store.list() if t.name == "Kapasite Raporu")
+    template.set_group_key("Sicil_No", True)
+    c.win.template_store.save(template)
+
+    def unmark() -> None:
+        template.set_group_key("Sicil_No", False)
+        c.win.template_store.save(template)
+
+    values, sources = dict(job.page_values), dict(job.page_value_sources)
+
+    def forget() -> None:  # the readings are kept by design: drop them from the shared job
+        job.page_values.clear(), job.page_values.update(values)
+        job.page_value_sources.clear(), job.page_value_sources.update(sources)
+
+    c.undo.append(forget)
+    c.undo.append(unmark)
+    old = k.engine
+    k.engine = lambda: _ValueEngine(["1111", "1111", "2222", "2222", "3333", "3333", "3333"])
+    c.undo.append(lambda: setattr(k, "engine", old))
+    pick(c, [4, 5, 6, 7, 8, 9, 10])  # Belge 2
+
+    def answer(dialog) -> None:
+        dialog.read.click()
+
+        def finish() -> None:
+            if dialog.running() or dialog.plan is None:
+                return
+            timer.stop()
+            c.data["summary"] = dialog.summary.text()
+            dialog.apply.click()
+
+        timer = QTimer(dialog)
+        timer.timeout.connect(finish)
+        timer.start(20)
+
+    on_modal(c, answer)
+
+
+@helper("effect.kontrol_grouped_by_value")
+def _effect_grouped_by_value(c: Ctx) -> None:
+    assert c.data.get("modals"), "the dialog did not open"
+    assert _docs(c) == c.snap["docs"] + 2, (_docs(c), c.snap["docs"])  # Belge 2 became three
+    assert c.win.controller().undo_stack.index() == c.snap["index"] + 1  # one undo step
+    assert c.win.controller().job.deleted == c.snap["deleted"]
+
+
+@helper("feedback.kontrol_grouped_by_value")
+def _feedback_grouped_by_value(c: Ctx) -> None:
+    assert c.data["modals"][0].windowTitle() == "Değere göre böl"
+    assert c.data["summary"] == "3 belge, 0 belirsiz kesim", c.data["summary"]
+    assert c.win.toaster.current_text() == "3 belge, 0 belirsiz kesim.", heard(c.win)
+    assert _toast_undo(c)
+    assert _history(c)[0] == "Değere göre bölündü, 3 belge", _history(c)
+    assert c.win.controller().undo_stack.undoText() == "Değere göre bölündü"
+    assert QApplication.focusWidget() is _k(c).timeline
+
+
 @helper("pre.kontrol_chips")
 def _pre_chips(c: Ctx) -> None:
     """The template of the current page gets a saved filter (taken away again afterwards), so
@@ -847,6 +925,9 @@ PLANS["kontrol.sablon_kaldir"] = _plan(
 PLANS["kontrol.sec"] = _plan(
     "pre.kontrol_select_dialog", "effect.kontrol_odd_selected", "feedback.kontrol_odd_selected",
     na_pre="pre.none", na="na.says_no_job")
+PLANS["kontrol.degere_gore_bol"] = _plan(
+    "pre.kontrol_group_by_value", "effect.kontrol_grouped_by_value",
+    "feedback.kontrol_grouped_by_value", na_pre="pre.none", na="na.says_no_job")
 PLANS["kontrol.kayitli_filtreler"] = _plan(
     "pre.kontrol_chips", "effect.kontrol_chip_focused", "feedback.kontrol_chip_focused",
     na_pre="pre.none", na="na.says_no_job")
@@ -974,7 +1055,8 @@ NO_JOB_KEYS = (
     ("kontrol.secimi_kaldir", "Esc"), ("kontrol.kes", "K"), ("kontrol.birlestir", "M"),
     ("kontrol.saga_dondur", "R"), ("kontrol.sola_dondur", "Shift+R"), ("kontrol.sil", "Del"),
     ("kontrol.onayla", "Return"), ("kontrol.onayla", "Enter"), ("kontrol.filtre", "F"),
-    ("kontrol.sablon", "T"), ("kontrol.sec", "S"), ("kontrol.belgeyi_sec", "B"),
+    ("kontrol.sablon", "T"), ("kontrol.sec", "S"), ("kontrol.degere_gore_bol", "V"),
+    ("kontrol.belgeyi_sec", "B"),
     ("kontrol.filtre_kaldir", "Shift+F"),
     ("kontrol.sablon_kaldir", "Shift+T"), ("kontrol.onizle", "Space"),
     ("kontrol.sonraki_kontrol", "N"),

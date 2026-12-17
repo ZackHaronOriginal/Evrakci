@@ -496,3 +496,57 @@ def test_a_failed_clear_deletes_that_file_with_a_turkish_message(tmp_path, monke
         export_job(job, store.batch_files(job), {"t1": _sensitive()}, tmp_path / "out",
                    with_layer=False)
     assert list((tmp_path / "out").glob("**/*.pdf")) == []
+
+
+# -- fix round 3: the backstop only ever deletes a file this run created ------------------------
+
+
+def _unlinks(monkeypatch):
+    import pathlib
+
+    seen = []
+    real = pathlib.Path.unlink
+
+    def recording(self, *args, **kwargs):
+        seen.append(self)
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(pathlib.Path, "unlink", recording)
+    return seen
+
+
+def test_an_earlier_upper_case_pdf_survives_a_refused_export(tmp_path, monkeypatch):
+    store, job = _two_hidden_documents(tmp_path)
+    out = tmp_path / "out" / "Kontrol gerekenler"
+    out.mkdir(parents=True)
+    earlier = out / "belge_001.PDF"
+    earlier.write_bytes(b"onceki")
+    seen = _unlinks(monkeypatch)
+    with pytest.raises(ExportError, match="belge_001.PDF"):
+        export_job(job, store.batch_files(job), {"t1": _sensitive()}, tmp_path / "out",
+                   with_layer=False)
+    assert earlier.read_bytes() == b"onceki"
+    # On FAT, exFAT or APFS "belge_001.pdf" is that same file: it must not even be tried.
+    assert not [p for p in seen if p.name.casefold() == "belge_001.pdf"]
+
+
+def test_a_file_another_program_made_meanwhile_is_never_deleted(tmp_path, monkeypatch):
+    store, job = _two_hidden_documents(tmp_path)
+    out = tmp_path / "out"
+    theirs = []
+
+    def progress(stage, done, total):
+        if stage == "write" and done == 1:  # another program takes the next name
+            (first,) = out.glob("**/belge_001.pdf")
+            theirs.append(first.with_name("belge_002.pdf"))
+            with pikepdf.new() as other:
+                other.add_blank_page()
+                other.save(theirs[0])
+            theirs.append(theirs[0].read_bytes())
+
+    seen = _unlinks(monkeypatch)
+    with pytest.raises(ExportError):
+        export_job(job, store.batch_files(job), {"t1": _sensitive()}, out,
+                   with_layer=False, progress=progress)
+    assert theirs[0].read_bytes() == theirs[1] and theirs[0] not in seen
+    assert _pdfs_with_secret(out) == []

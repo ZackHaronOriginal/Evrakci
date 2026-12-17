@@ -71,3 +71,11 @@ def test_writer_refuses_duplicate_names(tmp_path):
     with pytest.raises(ValueError):
         write_documents(docs, {"a": a}, {}, tmp_path / "out", names=["x", "X"])
     assert not (tmp_path / "out").exists()
+
+
+def test_created_lists_each_file_as_it_is_made(tmp_path):
+    pdf = make_pdf(tmp_path / "in.pdf", [text_page("A"), text_page("B")])
+    created = []
+    paths = write_documents([Document(("a/0",)), Document(("a/1",))], {"a": pdf}, {},
+                            tmp_path / "out", created=created)
+    assert created == paths

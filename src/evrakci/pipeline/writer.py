@@ -23,11 +23,14 @@ def write_documents(
     names: Sequence[str] | None = None,
     progress: Callable[[int, int], None] | None = None,
     after_write: Callable[[int, Path], None] | None = None,
+    created: list[Path] | None = None,
 ) -> list[Path]:
     """Write one PDF per document and return their paths in order.
 
     Files are named `names[i].pdf`, or `{stem}_001.pdf`, `_002.pdf`, ... by default.
     `after_write(i, path)` runs on each file as soon as it is saved, before `progress`.
+    `created` gets each path the moment this call creates the file (even if saving it then
+    fails), so a caller can tell its own files from any other.
     """
     if not documents:
         return []
@@ -68,6 +71,8 @@ def write_documents(
                         output.pages[-1].rotate(extra, relative=True)
                 # "x": never replaces a file that appeared since the check above.
                 with open(target, "xb") as handle:
+                    if created is not None:
+                        created.append(target)
                     output.save(handle)
             written.append(target)
             if after_write:

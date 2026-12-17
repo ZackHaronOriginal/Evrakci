@@ -158,23 +158,23 @@ def export_job(
                 f"Yazılanlar: {written_so_far()}. index.xlsx yazılmadı.") from None
         clean.add(number)
 
-    before = set(out_dir.glob("**/*.pdf")) if out_dir.is_dir() else set()
+    created: list[Path] = []  # files this run created, in document order
     try:
         try:
             paths = write_documents(
                 [i.document for i in items], batch_files, job.rotations, out_dir,
                 names=[i.relative[:-4] for i in items],
                 progress=lambda done, total: report("write", done, total),
-                after_write=clear,
+                after_write=clear, created=created,
             )
+        except FileExistsError:
+            raise  # refused before creating that file: nothing of this run is at stake there
         except BaseException:
-            # Stopped, interrupted or failed: a file of this run not yet cleared never stays.
-            # Files are written and cleared in order, so only the one being written can be.
-            number = len(clean)
-            if number < len(items) and any(sensitive[number]):
-                target = out_dir / items[number].relative
-                if target not in before:
-                    target.unlink(missing_ok=True)
+            # Stopped, interrupted or failed: a file this run created and has not cleared
+            # never stays. Only files the writer reports as created are touched.
+            for number, path in enumerate(created):
+                if number not in clean and any(sensitive[number]):
+                    path.unlink(missing_ok=True)
             raise
     except FileExistsError as error:
         earlier = (f" Önceki bir dışa aktarımdan kalmış olabilir: {out_dir}."

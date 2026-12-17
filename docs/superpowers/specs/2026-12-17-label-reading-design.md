@@ -38,7 +38,8 @@ Owner answers of 2026-12-17 are folded in (§0); questions still open are in §1
 - **Sensitive areas are left out of the exported PDF's text layer** (§4.2): a section marked "Hassas alan" has its
   region blanked in the searchable layer, so its text cannot be searched or copied from the export.
 - **Ünvan must be linked to the other keys** so that pages carrying only an ünvan (e.g. a first page) still land in
-  the right document. How: options in §13, owner to choose.
+  the right document. **Chosen: Option B (link values that appear together) plus Option A's neighbour rule for
+  pages that carry only an ünvan** (§13.1).
 
 ---
 
@@ -331,7 +332,9 @@ Answered on 2026-12-17 (see §0): range instead of a side, suffixes in the outpu
 ünvan (Q2, first half), sensitive areas out of the text layer (Q3), hüviyet optional (Q4), label lists shared and
 per template (Q5), trial first (Q6).
 
-- **Q2 (second half) How ünvan is linked to the other keys** — choose one of the options in §13.
+Answered later the same day: ünvan linking — Option B plus the neighbour rule (§13.1).
+
+Nothing is open in this list; what remains before building is in §14.
 
 ## 12. Trial (2026-12-17, generated pages)
 
@@ -403,7 +406,7 @@ document starts when the total falls below a threshold. This is the Fellegi–Su
 tuned (per template), results are harder to explain to staff, and these tools are known to do worse on company
 names than on people without careful normalisation.
 
-**Suggestion (owner decides):** Option A first, because the runs are already contiguous in creation order and A
+**Suggestion at the time:** Option A first, because the runs are already contiguous in creation order and A
 fixes the actual failure (name-only cover pages) with little new code. Add B's group check later only if real jobs
 show the same firm split across distant places. C is the most flexible but needs tuning data we do not have yet.
 
@@ -412,3 +415,66 @@ Sources: Monge and Elkan's connected-components framing and union-find clusterin
 <https://www.cse.unr.edu/~hkardes/pdfs/organizationEntityResolution.pdf>); Fellegi–Sunter and Splink, including
 its note on company names (<https://Www.wikipedia.org/wiki/Record_linkage>, <https://pypi.org/project/splink/3.7.1>);
 page stream segmentation (<https://arxiv.org/pdf/1710.03006.pdf>, <https://arxiv.org/pdf/2408.11981.pdf>).
+
+### 13.1 Decision (owner, 2026-12-17): Option B plus the neighbour rule
+
+**Roles, set by the user per variable** (no field names in code). A variable that takes part in linking has one of
+two roles:
+
+- **Anahtar** (key): a value that identifies one firm exactly, such as Sicil No or VKN. This is the existing
+  "Gruplama anahtarı" check box.
+- **Ad** (name): a value that names a firm but can vary or be shared, such as eski and yeni ünvan. A new check box
+  "Firma adı" in the same place. Names are compared with the comparison key, equivalents, suffix removal and the
+  tolerance.
+
+Variables with neither role (address, hüviyet, …) are read and voted but never link or cut.
+
+**Linking (union-find).** Pages are taken in creation order. Each confident value is a node, named by its variable
+and its comparison key; values of one variable within the tolerance are the same node. All nodes read on one page
+are joined. The joined groups are firms: a firm's Sicil No, VKN, eski ünvan and yeni ünvan end up in one group as
+long as some pages tie them together, even if no single page shows all of them.
+
+**Safeguards against one misread value tying two firms together:**
+
+1. **Only trusted values link.** A value links only if it is at least `min_confidence` and passes its value shapes
+   (§5). Other values can still place a page in a group (by lookup) but never join two groups.
+2. **One key value per firm.** A group may hold only one Sicil No and one VKN (one value per key variable, within
+   the tolerance). A join that would put two different Sicil numbers in one group is refused, and the page is
+   flagged `karisik` ("Bu sayfada iki firmanın anahtarı var").
+3. **Names never join firms on their own.** Two groups merge only through a key. A page that shows a name of group
+   X and a key of group Y does not merge X and Y when X already has its own key; it is flagged `karisik`. A page
+   with only names joins the group whose name it matches.
+4. **A single bridge is not trusted.** If a page would merge two groups that each already rest on two or more pages,
+   the merge is held back and the page is flagged ("Bu sayfa iki firmayı birleştiriyor"). Staff confirm or split.
+5. **Staff win.** A staff cut (`elle`) and a removed cut (`kaldirildi`) are kept as today, whatever the links say.
+6. **Same answer every time.** Pages are processed in creation order with ties broken by page order, so the same
+   job and template always give the same groups.
+
+**Cutting.** Each page gets the firm of its key values; if it has none, the firm its name values belong to. A new
+document starts where two consecutive pages belong to different firms. A firm that appears again later in the stream
+starts a new document there too (documents stay unbroken runs), and that document is flagged `tekrar`
+("Bu firma daha önce de geçti: s. …") for staff to check.
+
+**Neighbour rule (pages with only an ünvan, Option A).** A page whose name values match no group, or match two,
+is compared with the voted names (eski and yeni) of the document before and the one after it. It joins the closer
+one if that one is within the tolerance and the other is not; otherwise it stays where it is (with the previous
+document, as today) and is flagged `okunamadi`. This is what puts a name-only cover page in front of its own
+firm's pages. A page with no key and no name at all stays with the previous document, as today.
+
+**What changes in the grouping already on this branch.** `runs.propose_groups` places cuts by firm instead of by
+key change. The uncertain reasons gain `tekrar` and the two new `karisik` details. Vote, plan file, staff marks,
+naming and export are unchanged; `plan.json` gets a firm number per document so the plan shows which documents
+are the same firm.
+
+## 14. What is still open before building
+
+- **Defaults to confirm:** §10 of this design (12 items) and the new choices in §13.1 (role check box "Firma adı",
+  the bridge rule needing two pages per group, flag-not-refuse for repeats).
+- **Defaults of the content grouping already on this branch** (spec 2026-12-16 §12) are still unconfirmed.
+- **Coloured-ink filter:** the corrected filter (keep dark pixels, §4.3) is untested; measure it before it ships,
+  or ship with stamped fields simply flagged.
+- **Real scans:** the trial ran only on generated pages (§12). 5–10 real pages would show the real label-finding
+  rate; until then the numbers are an upper bound.
+- **I9 from content grouping:** a way for staff to clear an uncertain mark they have checked. The `okunamadi`
+  flood on name-only first pages is largely addressed by the neighbour rule.
+- **Implementation plan:** not written yet; to be written from this design once the above is settled.

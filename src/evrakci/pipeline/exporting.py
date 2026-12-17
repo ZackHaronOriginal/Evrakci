@@ -154,7 +154,7 @@ def export_job(
         except Exception:  # noqa: BLE001 - the file may still hold the sensitive text
             _drop_unsafe(path, items[number])
             raise ExportError(
-                f"{path.name}: hassas alan metinden çıkarılamadı ve dosya silindi; yazılanlar: "
+                f"{path.name}: hassas alan metinden çıkarılamadı; dosya silindi; yazılanlar: "
                 f"{written_so_far()}; index.xlsx yazılmadı.") from None
         clean.add(number)
 
@@ -235,7 +235,7 @@ def export_job(
                     later.checks.append(CHECK_NO_LAYER)
                 index_note = _write_index_quietly(items, job, out_dir, exported_at, result)
                 raise ExportError(
-                    f"{path.name}: hassas alan metinden çıkarılamadı ve dosya silindi; "
+                    f"{path.name}: hassas alan metinden çıkarılamadı; dosya silindi; "
                     f"{index_note}") from None
             withheld = {*layer.withheld, *left}
             if withheld:

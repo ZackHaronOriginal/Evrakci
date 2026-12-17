@@ -13,10 +13,11 @@ from pathlib import Path
 
 import pikepdf
 
-from evrakci.pipeline.cuts import document_template
+from evrakci.pipeline.cuts import document_template, template_by_page
 from evrakci.pipeline.disk_errors import NO_ROOM, disk_message, disk_reason, technical
 from evrakci.pipeline.export import (
     CHECK_NO_LAYER,
+    CHECK_SENSITIVE_FAILED,
     CHECK_SENSITIVE_MISSING,
     CHECK_SUBFOLDER,
     NOTE_SHORTENED,
@@ -29,11 +30,11 @@ from evrakci.pipeline.index import write_index
 from evrakci.pipeline.job import Job, LastExport, job_state
 from evrakci.pipeline.naming import fit_names, unique_names
 from evrakci.pipeline.ocr.engine import EngineUnavailable
-from evrakci.pipeline.ocr.textlayer import add_text_layer
+from evrakci.pipeline.ocr.textlayer import add_text_layer, strip_text, text_in_areas
 from evrakci.pipeline.render import PageRenderer
 from evrakci.pipeline.templates.label_lists import lists_of
 from evrakci.pipeline.templates.model import Template
-from evrakci.pipeline.templates.read import sensitive_regions
+from evrakci.pipeline.templates.read import sensitive_pages, sensitive_regions
 from evrakci.pipeline.writer import write_documents
 
 Progress = Callable[[str, int, int], None]  # stage ("write" | "layer"), done, total
@@ -168,13 +169,31 @@ def export_job(
             "index.xlsx yazılmadı; işin partilerini kontrol edin."
         ) from None
     result = ExportResult(items, paths, with_layer=with_layer and bool(paths))
+    sensitive = [_sensitive_pages(job, item, templates) for item in items]
+    # Text the scans already carry (a scanner's hidden text) never stays on a page with a
+    # sensitive section, whatever happens next: every file is cleared before any text layer.
+    failed = []
+    for path, item, (own, foreign) in zip(paths, items, sensitive, strict=True):
+        try:
+            strip_text(path, own | foreign)
+        except Exception:  # noqa: BLE001 - the file may still hold the sensitive text
+            failed.append(path)
+            _drop_unsafe(path, item)
+    if failed:
+        if with_layer:
+            for item in items:
+                item.checks.append(CHECK_NO_LAYER)
+        index_note = _write_index_quietly(items, job, out_dir, exported_at, result)
+        raise ExportError(
+            f"{', '.join(p.name for p in failed)}: hassas alan metinden çıkarılamadı; "
+            f"bu dosyalar silindi. {index_note}")
     if with_layer and paths:
         for number, (path, item) in enumerate(zip(paths, items, strict=True), start=1):
             report("layer", number - 1, len(paths))
             # The original stays in place until the layered copy is complete.
             layered = path.with_name(path.name + ".gecici")
             try:
-                blank = _sensitive_areas(job, item, templates, path, engine)
+                blank = _sensitive_areas(job, item, templates, path, engine, *sensitive[number - 1])
                 missing = sorted(index for index, boxes in blank.items() if boxes is None)
                 if missing:
                     item.checks.append(pages_check(CHECK_SENSITIVE_MISSING, missing))
@@ -196,8 +215,21 @@ def export_job(
                 ) from None
             finally:
                 layered.unlink(missing_ok=True)
-            if layer.withheld:
-                item.checks.append(pages_check(CHECK_NO_LAYER, layer.withheld))
+            try:  # the areas read back from the final file must hold no character
+                left = text_in_areas(path, blank) if blank else []
+                if left:
+                    strip_text(path, left)
+            except Exception:  # noqa: BLE001 - the file may hold the sensitive text
+                _drop_unsafe(path, item)
+                for later in items[number:]:
+                    later.checks.append(CHECK_NO_LAYER)
+                index_note = _write_index_quietly(items, job, out_dir, exported_at, result)
+                raise ExportError(
+                    f"{path.name}: hassas alan metinden çıkarılamadı; dosya silindi. "
+                    f"{index_note}") from None
+            withheld = {*layer.withheld, *left}
+            if withheld:
+                item.checks.append(pages_check(CHECK_NO_LAYER, withheld))
             item.pdfa = layer.pdfa
             if not layer.pdfa and layer.note:
                 item.pdfa_note = layer.note
@@ -214,24 +246,51 @@ def export_job(
     return result
 
 
-def _sensitive_areas(job: Job, item: ExportItem, templates: Mapping[str, Template | None],
-                     path: Path, engine) -> dict[int, list | None]:
-    """The areas of the document's "Hassas alan" sections to keep out of its text layer, per
-    page of the written file; None for a page whose label was not found."""
+def _drop_unsafe(path: Path, item: ExportItem) -> None:
+    """A file that may still hold sensitive text is never left behind."""
+    path.unlink(missing_ok=True)
+    item.checks.append(CHECK_SENSITIVE_FAILED)
+
+
+def _has_sensitive(template: Template | None) -> bool:
+    return template is not None and any(
+        s.sensitive for v in template.variables for s in v.sections)
+
+
+def _sensitive_pages(job: Job, item: ExportItem,
+                     templates: Mapping[str, Template | None]) -> tuple[set[int], set[int]]:
+    """The document's pages (from 0) with a sensitive section of the document's template,
+    and the pages whose own, different template has a sensitive section (mixed templates):
+    those sections cannot be placed in this document, so those pages are withheld."""
     template_id, _ = document_template(job, item.document)
+    count = len(item.document.page_ids)
     template = templates.get(template_id) if template_id is not None else None
-    if template is None or not any(s.sensitive for v in template.variables for s in v.sections):
-        return {}
-    count, lists = len(item.document.page_ids), lists_of(templates)
-    try:
-        with PageRenderer(path) as pages:
-            return sensitive_regions(template, count, pages.render, engine, lists)
-    except Exception:  # noqa: BLE001 - the file cannot be rendered: no area is known
+    own = sensitive_pages(template, count) if _has_sensitive(template) else set()
+    template_of = template_by_page(job)
+    foreign = {index for index, pid in enumerate(item.document.page_ids)
+               if template_of.get(pid) not in (None, template_id)
+               and _has_sensitive(templates.get(template_of[pid]))}
+    return own, foreign
 
-        def unreadable(index: int):
-            raise OSError(path.name)
 
-        return sensitive_regions(template, count, unreadable, engine, lists)
+def _sensitive_areas(job: Job, item: ExportItem, templates: Mapping[str, Template | None],
+                     path: Path, engine, own: set[int],
+                     foreign: set[int]) -> dict[int, list | None]:
+    """The areas of the document's "Hassas alan" sections to keep out of its text layer, per
+    page of the written file; None for a page whose area is unknown."""
+    areas: dict[int, list | None] = {}
+    if own:
+        template_id, _ = document_template(job, item.document)
+        template = templates[template_id]
+        count, lists = len(item.document.page_ids), lists_of(templates)
+        try:
+            with PageRenderer(path) as pages:
+                areas = sensitive_regions(template, count, pages.render, engine, lists)
+        except Exception:  # noqa: BLE001 - the file cannot be rendered: no area is known
+            areas = {}
+        areas = {index: areas.get(index) for index in own}  # anything missing is unknown
+    areas.update(dict.fromkeys(foreign))
+    return areas
 
 
 def _index_reason(error: Exception, out_dir: Path) -> str:

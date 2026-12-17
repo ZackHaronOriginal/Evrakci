@@ -109,6 +109,16 @@ def find_label(
     search area in pixels (None: the whole page); only words whose centre lies inside it count.
     A phrase matches within `max(1, len(label key) // 6)` edits.
     """
+    places = _places(_candidates(lines, variants, search_px, equivalents))
+    return places[0] if places else None
+
+
+def _candidates(
+    lines: Sequence[Line],
+    variants: Sequence[str],
+    search_px: Box | None,
+    equivalents: Sequence[tuple[str, str]],
+) -> list[tuple[int, int, int, int, int, Box]]:
     candidates: list[tuple[int, int, int, int, int, Box]] = []
     for variant in variants:
         key = compare_key(variant, equivalents)
@@ -131,15 +141,28 @@ def find_label(
                     if edits <= allow:
                         box = _union([w.box for w in phrase])
                         candidates.append((line_index, box[0], -len(key), edits, n, box))
-    if not candidates:
-        return None
+    return candidates
+
+
+def _places(candidates: list[tuple[int, int, int, int, int, Box]]) -> list[LabelMatch]:
+    """The distinct places a label matched, best first (reading order)."""
     candidates.sort()
-    best = candidates[0]
-    places: list[Box] = []
-    for *_, box in candidates:
-        if not any(_overlap(box, seen) for seen in places):
-            places.append(box)
-    return LabelMatch(best[5], best[3], len(places))
+    places: list[tuple[Box, int]] = []
+    for *rest, box in candidates:
+        if not any(_overlap(box, seen) for seen, _ in places):
+            places.append((box, rest[3]))
+    return [LabelMatch(box, edits, len(places)) for box, edits in places]
+
+
+def label_places(
+    lines: Sequence[Line],
+    variants: Sequence[str],
+    search_px: Box | None = None,
+    equivalents: Sequence[tuple[str, str]] = (),
+) -> list[LabelMatch]:
+    """Every distinct place where a label matched (what `find_label`'s count counts), in
+    reading order; the first is `find_label`'s match."""
+    return _places(_candidates(lines, variants, search_px, equivalents))
 
 
 def _mm(value: float, dpi: int) -> int:

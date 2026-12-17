@@ -2,7 +2,7 @@ import ocrmypdf
 import pikepdf
 import pytest
 from conftest import needs_tesseract
-from fakes import a4_with, make_pdf, page_text, render_line, text_page
+from fakes import a4_with, add_text, make_pdf, page_text, render_line, text_page
 
 from evrakci.pipeline.ocr.engine import EngineUnavailable
 from evrakci.pipeline.ocr.textlayer import add_text_layer
@@ -214,7 +214,7 @@ def assert_secret_out(path, page):
 
 
 @needs_tesseract
-@pytest.mark.parametrize("rotate", [0, 90])
+@pytest.mark.parametrize("rotate", [0, 90, 180, 270])
 def test_blanked_area_is_left_out_and_the_rest_kept(tmp_path, rotate):
     from PIL import ImageChops
 
@@ -272,10 +272,10 @@ def test_misplaced_paint_withholds_the_page(tmp_path, monkeypatch):
 def test_text_left_after_withholding_writes_nothing(tmp_path, monkeypatch):
     from evrakci.pipeline.ocr import textlayer
 
-    monkeypatch.setattr(textlayer, "_ocr_forms", lambda page: [])  # nothing can be emptied
+    monkeypatch.setattr(textlayer, "_strip_page", lambda pdf, page: None)  # nothing removed
     out = tmp_path / "o.pdf"
     with pytest.raises(EngineUnavailable, match="Hassas alan"):
-        add_text_layer(sensitive_scan(tmp_path), out, blank={0: [SECRET_BOX]})
+        add_text_layer(sensitive_scan(tmp_path), out, blank={0: None})
     assert not out.exists()
 
 
@@ -303,3 +303,30 @@ def test_empty_blank_changes_nothing(tmp_path, monkeypatch):
     monkeypatch.setattr(textlayer, "_add_layer", lambda *args: calls.append(args) or "sonuç")
     assert add_text_layer(tmp_path / "a.pdf", tmp_path / "b.pdf", blank={}) == "sonuç"
     assert calls[0][1] == tmp_path / "b.pdf"
+
+
+@needs_tesseract
+def test_born_digital_text_in_the_area_costs_the_page_its_text(tmp_path):
+    src = sensitive_scan(tmp_path)
+    # visible digital text inside the area (60 mm from the top, 100 mm from the left)
+    add_text(src, "ZEMHERI 55555", 283, 842 - 64 / 25.4 * 72, invisible=False)
+    assert "55555" in page_text(src, 0)
+    out = tmp_path / "o.pdf"
+    result = add_text_layer(src, out, blank={0: [SECRET_BOX]})
+    assert result.withheld == (0,)
+    for text in (page_text(out, 0), pdftotext(out, 1)):
+        assert "55555" not in text and "ZEMHERI" not in text and "98765" not in text
+    assert "98765" in page_text(out, 1)
+
+
+def test_strip_text_removes_hidden_and_visible_text_but_not_the_image(tmp_path):
+    from PIL import ImageChops
+
+    src = add_text(sensitive_scan(tmp_path), "ZEMHERI 55555", 72, 600, invisible=True)
+    before = render_gray(src, 0)
+    from evrakci.pipeline.ocr.textlayer import strip_text, text_in_areas
+
+    assert text_in_areas(src, {0: None}) == [0]
+    strip_text(src, [0])
+    assert page_text(src, 0).strip() == "" and text_in_areas(src, {0: None}) == []
+    assert ImageChops.difference(before, render_gray(src, 0)).getbbox() is None

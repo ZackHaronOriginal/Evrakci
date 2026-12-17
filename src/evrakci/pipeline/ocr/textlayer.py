@@ -204,6 +204,7 @@ def _add_layer(src: Path, dst: Path, tessdata: TessData, pdfa: bool,
     return TextLayerResult(dst, pdfa=pdfa)
 
 
+AREA_CHECK_PAD_PX = 6  # the final check of an area looks this much (300 dpi px) wider
 BLANK_CHECK_DPI = 100  # the painted copy is rendered at this resolution to check the paint
 OCR_FORM_PREFIX = "/OCR-"  # OCRmyPDF draws its text layer as a form XObject with this prefix
 
@@ -230,8 +231,13 @@ def _keep_out(src: Path, full: Path, work: Path, tessdata: TessData, jobs: int |
     except Exception:  # noqa: BLE001 - any failure: those pages get no text layer
         failed = boxed
     if withhold or failed:
-        _withhold(full, sorted({*withhold, *failed}), work / "bos.pdf")
-    return tuple(failed)
+        strip_text(full, [*withhold, *failed])
+    # Last, the areas themselves are read back: any character left in one (born-digital
+    # text, or a text layer drawn some other way) costs that page all its text.
+    left = text_in_areas(full, {index: blank[index] for index in boxed if index not in failed})
+    if left:
+        strip_text(full, left)
+    return tuple(sorted({*failed, *left}))
 
 
 def _to_user(page: pikepdf.Page, box: Box, dpi: int = DPI) -> tuple[float, ...]:
@@ -332,18 +338,100 @@ def _graft(full: Path, ocred: Path, pages: list[int], temp: Path) -> None:
     os.replace(temp, full)
 
 
-def _withhold(full: Path, pages: list[int], temp: Path) -> None:
-    """Empty the text layer of `pages`; raises EngineUnavailable when any text is left."""
+def _without_text(operations) -> list:
+    """Content stream operations without any text object (BT ... ET)."""
+    kept, depth = [], 0
+    for operands, operator in operations:
+        name = str(operator)
+        if name == "BT":
+            depth += 1
+        elif name == "ET" and depth:
+            depth -= 1
+        elif not depth:
+            kept.append((operands, operator))
+    return kept
+
+
+def _strip_forms(pdf: pikepdf.Pdf, resources, seen: set) -> None:
+    xobjects = resources.get("/XObject") if resources is not None else None
+    for _, form in (xobjects.items() if xobjects is not None else ()):
+        if not isinstance(form, pikepdf.Stream) or form.get("/Subtype") != "/Form":
+            continue
+        key = form.objgen
+        if key != (0, 0) and key in seen:
+            continue
+        seen.add(key)
+        form.write(pikepdf.unparse_content_stream(
+            _without_text(pikepdf.parse_content_stream(form))))
+        _strip_forms(pdf, form.get("/Resources"), seen)
+
+
+def _strip_page(pdf: pikepdf.Pdf, page: pikepdf.Page) -> None:
+    """Remove every text object from the page, its forms and its annotations; images stay."""
+    page.obj.Contents = pdf.make_stream(pikepdf.unparse_content_stream(
+        _without_text(pikepdf.parse_content_stream(page))))
+    _strip_forms(pdf, page.obj.get("/Resources"), set())
+    if "/Annots" in page.obj:
+        del page.obj["/Annots"]
+
+
+def strip_text(path: Path, pages: Sequence[int]) -> None:
+    """Remove all text (scanner's hidden text, our text layer, born-digital text) from
+    `pages` of `path`, in place. The file changes only when those pages are then without
+    any text; otherwise EngineUnavailable is raised and the file is left as it was."""
+    path = Path(path)
+    pages = sorted(set(pages))
+    if not pages:
+        return
+    temp = path.with_name(path.name + ".metinsiz")
     try:
-        with pikepdf.open(full) as pdf:
-            for index in pages:
-                for _, form in _ocr_forms(pdf.pages[index]):
-                    form.write(b"")
-            pdf.save(temp)
-        left = any(_page_texts(temp, pages))
-    except Exception as error:  # noqa: BLE001
-        raise EngineUnavailable(f"Hassas alan metin katmanından çıkarılamadı ({error})") \
-            from error
-    if left:
-        raise EngineUnavailable("Hassas alan metin katmanından çıkarılamadı.")
-    os.replace(temp, full)
+        try:
+            with pikepdf.open(path) as pdf:
+                for index in pages:
+                    _strip_page(pdf, pdf.pages[index])
+                pdf.save(temp)
+            left = any(_page_texts(temp, pages))
+        except Exception as error:  # noqa: BLE001
+            raise EngineUnavailable(
+                f"Hassas alan metinden çıkarılamadı: {path.name} ({error})") from error
+        if left:
+            raise EngineUnavailable(f"Hassas alan metinden çıkarılamadı: {path.name}")
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def text_in_areas(path: Path, areas: Blank) -> list[int]:
+    """The pages (from 0) of `path` with any character whose centre lies in one of their
+    areas (pixels of the displayed page at `render.DPI`, widened by AREA_CHECK_PAD_PX);
+    an area of None is the whole page."""
+    found = []
+    with pikepdf.open(path) as pdf:
+        boxes = {index: None if area is None else [
+            _to_user(pdf.pages[index], (b[0] - AREA_CHECK_PAD_PX, b[1] - AREA_CHECK_PAD_PX,
+                                        b[2] + AREA_CHECK_PAD_PX, b[3] + AREA_CHECK_PAD_PX))
+            for b in area] for index, area in areas.items() if 0 <= index < len(pdf.pages)}
+    with PDFIUM_LOCK:
+        document = pdfium.PdfDocument(str(path))
+        try:
+            for index, rects in sorted(boxes.items()):
+                page = document[index]
+                try:
+                    textpage = page.get_textpage()
+                    try:
+                        for number in range(textpage.count_chars()):
+                            if not textpage.get_text_range(number, 1).strip():
+                                continue
+                            left, bottom, right, top = textpage.get_charbox(number)
+                            cx, cy = (left + right) / 2, (bottom + top) / 2
+                            if rects is None or any(x <= cx <= x + w and y <= cy <= y + h
+                                                    for x, y, w, h in rects):
+                                found.append(index)
+                                break
+                    finally:
+                        textpage.close()
+                finally:
+                    page.close()
+        finally:
+            document.close()
+    return found

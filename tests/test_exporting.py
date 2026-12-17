@@ -1,9 +1,10 @@
 import shutil
 
 import openpyxl
+import pikepdf
 import pytest
 from conftest import needs_tesseract
-from fakes import make_pdf, qr_page, text_page
+from fakes import add_text, make_pdf, qr_page, text_page
 
 from evrakci.pipeline.exporting import ExportError, export_job, may_delete_after_export
 from evrakci.pipeline.ocr.engine import EngineUnavailable, Word
@@ -282,3 +283,111 @@ def test_export_keeps_a_sensitive_value_out_of_the_searchable_text(tmp_path):
     assert "98765" not in text and "Kasımpatı" not in text
     assert "4321" in text and "2026" in text
     assert not any("Hassas" in c or "metin katmanı" in c for c in result.items[0].checks)
+
+
+# -- fix round 1: real extraction, no fakes ------------------------------------------------------
+
+PUBLIC_LINES = [("Örnek Kayıt Şişli 2026", (20, 30)), ("Defter Merkez 4321", (20, 250))]
+
+
+def _sensitive(template_id="t1", range_mm=(1.0, -1.0, 120.0, 8.0)):
+    t = Template(id=template_id, name="Hassas")
+    t.add_variable("Kod")
+    t.add_section("Kod", Section(1, (0.0, 0.0, 210.0, 297.0), sensitive=True,
+                                 anchor=Anchor(["Parola"], None, range_mm)))
+    return t
+
+
+def _scan_job(tmp_path, pages, hidden=None):
+    from fakes import a4_300
+
+    pdf = make_pdf(tmp_path / "in.pdf", [a4_300(PUBLIC_LINES + lines) for lines in pages],
+                   dpi=300)
+    if hidden:  # a scanner's own invisible text layer holding the secret
+        add_text(pdf, hidden, 72, 600, invisible=True)
+    store = JobStore(tmp_path / "jobs")
+    return store, store.create_job("İş", [pdf])
+
+
+def _texts(result):
+    from fakes import page_text
+
+    with pikepdf.open(result.paths[0]) as pdf:
+        count = len(pdf.pages)
+    return [page_text(result.paths[0], index) for index in range(count)]
+
+
+def _engine():
+    from evrakci.pipeline.ocr.tesseract import default_engine
+
+    return default_engine()
+
+
+@needs_tesseract
+@pytest.mark.parametrize("first", ["t0", None])
+def test_mixed_templates_withhold_a_later_page_with_a_sensitive_section(tmp_path, first):
+    secret = [("Parola: Kasımpatı 98765", (20, 60))]
+    store, job = _scan_job(tmp_path, [secret, secret])
+    page_ids = job.ordered_page_ids()
+    if first:
+        job.apply_template(page_ids[:1], first)
+    job.apply_template(page_ids[1:], "t1")
+    plain = Template(id="t0", name="Düz")
+    plain.add_variable("Kod")
+    result = export_job(job, store.batch_files(job), {"t0": plain, "t1": _sensitive()},
+                        tmp_path / "out", engine=_engine())
+    assert len(result.paths) == 1
+    first_text, second_text = _texts(result)
+    assert "98765" in first_text  # page 1 has no sensitive section
+    assert "98765" not in second_text and "4321" not in second_text  # withheld whole
+    assert "Hassas alan bulunamadı: sayfa 2" in result.items[0].checks
+
+
+@needs_tesseract
+@pytest.mark.parametrize("with_layer", [True, False])
+def test_a_scanners_hidden_text_never_survives_on_a_sensitive_page(tmp_path, with_layer):
+    store, job = _scan_job(tmp_path, [[("Parola: Kasımpatı 98765", (20, 60))]],
+                           hidden="ZEMHERI 55555")
+    job.apply_template(job.ordered_page_ids(), "t1")
+    result = export_job(job, store.batch_files(job), {"t1": _sensitive()}, tmp_path / "out",
+                        with_layer=with_layer, engine=_engine() if with_layer else None)
+    (text,) = _texts(result)
+    assert "55555" not in text and "ZEMHERI" not in text and "98765" not in text
+    if with_layer:
+        assert "4321" in text and "2026" in text
+
+
+@needs_tesseract
+def test_born_digital_text_in_a_sensitive_area_is_removed(tmp_path):
+    store, job = _scan_job(tmp_path, [[("Parola:", (20, 60))]])
+    add_text(store.batch_files(job)[job.batches[0].id], "ZEMHERI 55555", 283,
+             842 - 64 / 25.4 * 72, invisible=False)
+    job.apply_template(job.ordered_page_ids(), "t1")
+    result = export_job(job, store.batch_files(job), {"t1": _sensitive()}, tmp_path / "out",
+                        engine=_engine())
+    (text,) = _texts(result)
+    assert "55555" not in text and "ZEMHERI" not in text and "4321" in text
+
+
+@needs_tesseract
+def test_a_value_past_the_gap_but_inside_the_range_is_blanked(tmp_path):
+    store, job = _scan_job(tmp_path, [[("Parola: Kasımpatı", (20, 60)), ("98765", (130, 60))]])
+    job.apply_template(job.ordered_page_ids(), "t1")
+    result = export_job(job, store.batch_files(job), {"t1": _sensitive()}, tmp_path / "out",
+                        engine=_engine())
+    (text,) = _texts(result)
+    assert "98765" not in text and "Kasımpatı" not in text
+    assert "4321" in text and "2026" in text
+    assert not any("Hassas" in c or "metin katmanı" in c for c in result.items[0].checks)
+
+
+@needs_tesseract
+def test_every_place_a_repeated_label_is_found_is_blanked(tmp_path):
+    store, job = _scan_job(tmp_path, [[("Parola: 11111", (20, 60)),
+                                       ("Parola: 98765", (20, 150))]])
+    job.apply_template(job.ordered_page_ids(), "t1")
+    result = export_job(job, store.batch_files(job), {"t1": _sensitive()}, tmp_path / "out",
+                        engine=_engine())
+    (text,) = _texts(result)
+    assert "11111" not in text and "98765" not in text
+    assert "4321" in text and "2026" in text

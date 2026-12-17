@@ -132,3 +132,19 @@ def without_sizes(data: dict) -> dict:
         page.pop("width_mm", None)
         page.pop("height_mm", None)
     return data
+
+
+def add_text(path, text, x_pt, y_pt, invisible):
+    """Text drawn on page 1: invisible like a scanner's hidden layer, or visible."""
+    import pikepdf
+
+    with pikepdf.open(path, allow_overwriting_input=True) as pdf:
+        page = pikepdf.Page(pdf.pages[0])
+        font = pdf.make_indirect(pikepdf.Dictionary(
+            Type=pikepdf.Name.Font, Subtype=pikepdf.Name.Type1, BaseFont=pikepdf.Name.Helvetica))
+        name = page.add_resource(font, pikepdf.Name.Font, prefix="F")
+        mode = 3 if invisible else 0
+        page.contents_add(pdf.make_stream(
+            f"BT {name} 14 Tf {mode} Tr {x_pt} {y_pt} Td ({text}) Tj ET".encode()))
+        pdf.save(path)
+    return path

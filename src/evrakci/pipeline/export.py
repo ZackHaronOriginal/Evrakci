@@ -28,6 +28,7 @@ CHECK_SUBFOLDER = "Kontrol gerekenler"  # subfolder of the export folder for doc
 # Checks added while the text layer is made, followed by ": sayfa 2, 3".
 CHECK_SENSITIVE_MISSING = "Hassas alan bulunamadı"  # the page's text layer is left out
 CHECK_NO_LAYER = "metin katmanı eklenmedi"
+CHECK_SENSITIVE_FAILED = "hassas alan metinden çıkarılamadı; dosya silindi"
 
 
 def pages_check(check: str, pages) -> str:

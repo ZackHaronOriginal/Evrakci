@@ -21,6 +21,7 @@ from evrakci.pipeline.templates.locate import (
     LabelMatch,
     Line,
     find_label,
+    label_places,
     strip_region,
     text_lines,
     value_region,
@@ -30,7 +31,8 @@ from evrakci.pipeline.templates.shapes import matches, shape_suggestion
 from evrakci.pipeline.templates.values import SectionReading, VariableValue, strip_suffix
 
 __all__ = ["NO_PAGE", "OUTSIDE", "ExampleWeakness", "SectionReading", "VariableValue",
-           "flagged_count", "read_document", "sensitive_regions", "tried", "weakest_examples"]
+           "flagged_count", "read_document", "sensitive_pages", "sensitive_regions", "tried",
+           "weakest_examples"]
 
 NO_PAGE = "Bu örnekte böyle bir sayfa yok. Kutunun sayfasını değiştirin."
 OUTSIDE = "Kutu sayfanın dışında. Kutuyu sayfa içine taşıyın."
@@ -166,6 +168,14 @@ def read_document(
 SENSITIVE_PAD_MM = 1.0  # a sensitive area is widened by this much, so no letter is cut in two
 
 
+def sensitive_pages(template: Template, page_count: int) -> set[int]:
+    """The pages (from 0) of a document with `page_count` pages that the template's sensitive
+    ("Hassas alan") sections are on."""
+    return {index for variable in template.variables for section in variable.sections
+            if section.sensitive
+            for index in [_page_index(section, page_count)] if index is not None}
+
+
 def sensitive_regions(
     template: Template,
     page_count: int,
@@ -174,11 +184,14 @@ def sensitive_regions(
     lists=None,
 ) -> dict[int, list[Box] | None]:
     """The areas of the template's sensitive ("Hassas alan") sections, per page (from 0), in
-    pixels of the page image, found as when reading: the label, then its value region or
-    strip. A page whose label was not found (or could not be looked for) maps to None: its
-    area is unknown. Pages with nothing to keep out are left out."""
+    pixels of the page image: for every place the label is found, the section's whole value
+    range (`range_mm`, clipped to the page; never narrowed like a reading is), widened by
+    SENSITIVE_PAD_MM. A page where a label was not found, could not be looked for, or gives
+    no area maps to None: its area is unknown, so its text is withheld. Every page a
+    sensitive section is on is in the result."""
     found: dict[int, list[Box] | None] = {}
     lines: dict[int, list[Line]] = {}
+    pad = round(SENSITIVE_PAD_MM / 25.4 * DPI)
     for variable in template.variables:
         for section in variable.sections:
             index = _page_index(section, page_count) if section.sensitive else None
@@ -192,20 +205,21 @@ def sensitive_regions(
                     labels = resolved_labels(section.anchor, lists if lists is not None else {})
                 except TemplateError:
                     labels = list(section.anchor.labels)
-                match = _find(section, page, lines[index], labels, template) if labels else None
-                region = _value_box(section, match, page) if match is not None else None
+                search = mm_box_to_pixels(section.box_mm, page.size)
+                places = (label_places(lines[index], labels, search, template.equivalents)
+                          if labels and search else [])
+                regions = [value_region(match, section.anchor, page.size) for match in places]
             except Exception:  # noqa: BLE001 - the area is unknown: the page is withheld
-                match = None
-            if match is None:
+                regions = []
+            if not regions or any(region is None for region in regions):
                 found[index] = None
                 continue
             boxes = found.setdefault(index, [])
-            if region is not None:
-                pad = round(SENSITIVE_PAD_MM / 25.4 * DPI)
+            for region in regions:
                 boxes.append((max(0, region[0] - pad), max(0, region[1] - pad),
                               min(page.width, region[2] + pad),
                               min(page.height, region[3] + pad)))
-    return {index: boxes for index, boxes in found.items() if boxes is None or boxes}
+    return found
 
 
 def tried(value: VariableValue) -> bool:

@@ -49,6 +49,8 @@ class _Page:
     names: dict[str, str] = field(default_factory=dict)  # variable -> compare key (any name)
     trusted_names: dict[str, str] = field(default_factory=dict)
     loose_key: bool = False  # it has a key reading, but no trusted one
+    looked_up: bool = False  # placed only by looking an untrusted value up
+    trusted: dict[str, tuple[str, str]] = field(default_factory=dict)  # var -> (ck, text)
 
 
 @dataclass(frozen=True)
@@ -62,6 +64,9 @@ class FirmLinks:
     trusted_names: dict[str, dict[str, str]]
     loose_keys: frozenset[str]  # pages whose only key readings are not trusted
     labels: dict[int, str]  # firm -> a text staff recognise it by (its first key, else name)
+    looked_up: frozenset[str] = frozenset()  # pages placed only by an untrusted lookup
+    # page id -> {variable: (compare key, text)} of its trusted values (keys and names)
+    trusted: dict[str, dict[str, tuple[str, str]]] = field(default_factory=dict)
 
     def firm_of(self, page_id: str) -> int | None:
         return self.firms.get(page_id)
@@ -148,6 +153,7 @@ def link_firms(pages: Sequence[PageKeys], tolerance: int,
             if value.name:
                 info.names.setdefault(value.variable, ck)
             if _trusted(value, ck, min_confidence):
+                info.trusted.setdefault(value.variable, (ck, value.text))
                 (names if value.name else keys).append((value, ck))
                 if value.name:
                     info.trusted_names.setdefault(value.variable, ck)
@@ -202,6 +208,7 @@ def link_firms(pages: Sequence[PageKeys], tolerance: int,
                       if (node := links.lookup(value.variable, ck)) is not None}
             if len(groups) == 1:
                 info.anchor = groups.pop()
+                info.looked_up = True
                 break
     keyed = any(links.keys.values())
     numbers: dict[int, int] = {}
@@ -221,13 +228,17 @@ def link_firms(pages: Sequence[PageKeys], tolerance: int,
         firms, frozenset(pid for pid, info in state.items() if info.strong), conflicts,
         {pid: info.names for pid, info in state.items()},
         {pid: info.trusted_names for pid, info in state.items()},
-        frozenset(pid for pid, info in state.items() if info.loose_key), labels)
+        frozenset(pid for pid, info in state.items() if info.loose_key), labels,
+        frozenset(pid for pid, info in state.items() if info.looked_up),
+        {pid: info.trusted for pid, info in state.items()})
 
 
 @dataclass(frozen=True)
 class Placement:
     firms: tuple[int | None, ...]  # per page of the range: its firm after the rules
-    unplaced: frozenset[str]  # name-only pages the neighbour rule could not place
+    # name-only pages the neighbour rule could not place, and pages whose untrusted lookup
+    # named a firm that is not on the page before or after them
+    unplaced: frozenset[str]
 
 
 def _voted_names(links: FirmLinks, page_ids: Sequence[str], firms: list[int | None],
@@ -256,6 +267,13 @@ def place(page_ids: Sequence[str], links: FirmLinks, tolerance: int) -> Placemen
     another firm stands between them. Neighbour rule: a name-only page with no firm joins the
     run before or after it whose voted names are within the tolerance, when only one is."""
     firms = [links.firm_of(pid) for pid in page_ids]
+    # An untrusted reading never starts a document by itself (spec section 5.2): it keeps the
+    # firm it looked up only when the page before or after it has that firm.
+    dropped = {k for k, pid in enumerate(page_ids) if pid in links.looked_up
+               and firms[k] not in {firms[i] for i in (k - 1, k + 1)
+                                    if 0 <= i < len(firms) and page_ids[i] not in links.looked_up}}
+    for k in dropped:
+        firms[k] = None
     open_: dict[int, int] = {}  # firm -> its last page index not closed by another firm's key
     for j, pid in enumerate(page_ids):
         firm = firms[j]
@@ -269,10 +287,10 @@ def place(page_ids: Sequence[str], links: FirmLinks, tolerance: int) -> Placemen
                 firms[k] = firm
             open_ = {f: last for f, last in open_.items() if f == firm or last < i}
         open_[firm] = j
-    unplaced = set()
+    unplaced = {page_ids[k] for k in dropped if firms[k] is None}
     for k, pid in enumerate(page_ids):
         names = list(links.names.get(pid, {}).values())
-        if firms[k] is not None or not names:
+        if firms[k] is not None or not names or k in dropped:
             continue
         before = next((i for i in range(k - 1, -1, -1) if firms[i] is not None), None)
         after = next((i for i in range(k + 1, len(firms)) if firms[i] is not None), None)

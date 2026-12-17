@@ -334,3 +334,32 @@ def test_vote_with_no_fitting_reading_runs_as_before_but_stays_flagged():
     outcome = vote(template, [{key: val("11111")}, {key: val("11111")}])[key]
     assert outcome.value.flagged and outcome.value.suggestion == "11111"
     assert outcome.support == 2
+
+
+# -- fix round 1: an untrusted reading never starts a document by itself --------------------------
+
+C = {SICIL: "3333", YENI: "GAMA AŞ"}
+
+
+@pytest.mark.parametrize("misread", [{SICIL: "22222"}, {SICIL: val("2222", 0.3)}],
+                         ids=["shape", "confidence"])
+def test_an_untrusted_reading_of_a_firm_not_next_to_it_stays_in_the_current_run(misread):
+    template = make_template()
+    groups = groups_of(job_with(template, [B, B, A, A, misread, C, C]), template)
+    assert shape(groups) == [[0, 1], [2, 3, 4], [5, 6]]
+    assert groups[1].marks["a/4"] == GroupMark("okunamadi", "", False)
+    assert groups[2].start == "degisti"
+
+
+def test_an_untrusted_reading_on_the_last_page_stays_in_the_current_run():
+    template = make_template()
+    groups = groups_of(job_with(template, [B, B, A, A, {SICIL: "22222"}]), template)
+    assert shape(groups) == [[0, 1], [2, 3, 4]]
+    assert groups[1].marks["a/4"] == GroupMark("okunamadi", "", False)
+
+
+def test_an_untrusted_reading_of_the_next_firm_may_move_the_cut_one_page_earlier():
+    template = make_template()
+    groups = groups_of(job_with(template, [A, A, {SICIL: "22222"}, B, B]), template)
+    assert shape(groups) == [[0, 1], [2, 3, 4]]
+    assert groups[1].marks["a/2"] == GroupMark("okunamadi", "", True)

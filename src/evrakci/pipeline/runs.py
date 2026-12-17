@@ -135,23 +135,6 @@ def _role_values(job: Job, template: Template, pid: str) -> tuple[RoleValue, ...
     return tuple(found)
 
 
-def _trusted_values(job: Job, template: Template, pid: str) -> dict[str, tuple[str, str]]:
-    """The trusted role values of a page as {variable key: (comparison key, raw text)}."""
-    values = job.page_values.get(pid, {})
-    trusted = {}
-    for variable in template.variables:
-        value = values.get(variable.key)
-        if (value is None or value.flagged or not value.value
-                or not (variable.group_key or variable.firm_name)
-                or value.confidence < template.min_confidence
-                or not matches(value.value, variable.shapes)):
-            continue
-        ck = compare_key(value.value, template.equivalents)
-        if ck:
-            trusted[variable.key] = (ck, value.value)
-    return trusted
-
-
 class _Run:
     """A document being built: its firm, pages and the comparison keys seen per variable."""
 
@@ -213,7 +196,7 @@ class _Grouping:
         self.links = link_firms([PageKeys(pid, _role_values(job, template, pid)) for pid in pids],
                                 template.group_tolerance, template.equivalents,
                                 template.min_confidence)
-        self.trusted = {pid: _trusted_values(job, template, pid) for pid in pids}
+        self.trusted = self.links.trusted
         self.names = {v.key: v.name for v in template.variables}
         self.key_vars = {v.key for v in template.group_keys()}
         self.removed = {pid for pid, mark in job.group_marks.items()

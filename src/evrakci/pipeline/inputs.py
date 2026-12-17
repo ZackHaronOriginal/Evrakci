@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import sys
 from pathlib import Path
 
 __all__ = ["ORDERS", "sorted_pdfs"]
@@ -33,7 +34,10 @@ def sorted_pdfs(folder: Path, order: str = "olusturma", recursive: bool = False)
     def when(path: Path) -> float:
         stat = path.stat()
         if order == "olusturma":
-            return getattr(stat, "st_birthtime", stat.st_mtime)
+            if hasattr(stat, "st_birthtime"):
+                return stat.st_birthtime
+            if sys.platform == "win32":  # no st_birthtime on Windows: ctime is the creation time
+                return stat.st_ctime
         return stat.st_mtime
 
     return sorted(files, key=when)  # stable: equal times keep the natural name order

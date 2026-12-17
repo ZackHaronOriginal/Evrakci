@@ -1,8 +1,23 @@
 import os
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from evrakci.pipeline import inputs
 from evrakci.pipeline.inputs import sorted_pdfs
+
+
+def fake_stats(monkeypatch, fields):
+    """Give each named file the stat fields in `fields` (name -> dict); others stat as usual."""
+    real_stat = Path.stat
+
+    def stat(self, *args, **kwargs):
+        if self.name in fields:
+            return SimpleNamespace(st_mode=0o100644, **fields[self.name])
+        return real_stat(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", stat)
 
 
 def touch(folder, name, when=None):
@@ -71,3 +86,35 @@ def test_recursive_takes_subfolders_in_one_order(tmp_path):
     assert names(sorted_pdfs(tmp_path, "degistirme", recursive=True)) == ["a.PDF", "b.pdf"]
     assert names(sorted_pdfs(tmp_path, "degistirme")) == ["b.pdf"]  # the default stays flat
     assert names(sorted_pdfs(tmp_path, "ad", recursive=True)) == ["a.PDF", "b.pdf"]
+
+
+# a.pdf: old modification, new change time; b.pdf: the reverse. The two orders disagree.
+NO_BIRTHTIME = {"a.pdf": {"st_mtime": 100, "st_ctime": 300},
+                "b.pdf": {"st_mtime": 300, "st_ctime": 100}}
+
+
+def test_win32_without_birthtime_orders_by_ctime(tmp_path, monkeypatch):
+    touch(tmp_path, "a.pdf")
+    touch(tmp_path, "b.pdf")
+    fake_stats(monkeypatch, NO_BIRTHTIME)
+    monkeypatch.setattr(inputs, "sys", SimpleNamespace(platform="win32"))
+    assert names(sorted_pdfs(tmp_path)) == ["b.pdf", "a.pdf"]
+
+
+def test_linux_without_birthtime_orders_by_mtime(tmp_path, monkeypatch):
+    touch(tmp_path, "a.pdf")
+    touch(tmp_path, "b.pdf")
+    fake_stats(monkeypatch, NO_BIRTHTIME)
+    monkeypatch.setattr(inputs, "sys", SimpleNamespace(platform="linux"))
+    assert names(sorted_pdfs(tmp_path)) == ["a.pdf", "b.pdf"]
+
+
+def test_birthtime_wins_over_ctime_and_mtime(tmp_path, monkeypatch):
+    touch(tmp_path, "a.pdf")
+    touch(tmp_path, "b.pdf")
+    fake_stats(monkeypatch, {
+        "a.pdf": {"st_birthtime": 200, "st_mtime": 100, "st_ctime": 50},
+        "b.pdf": {"st_birthtime": 100, "st_mtime": 300, "st_ctime": 400},
+    })
+    monkeypatch.setattr(inputs, "sys", SimpleNamespace(platform="win32"))
+    assert names(sorted_pdfs(tmp_path)) == ["b.pdf", "a.pdf"]

@@ -20,8 +20,19 @@ Rules that bind this design (owner, 2026-12-16):
   static screen.
 - Defaults take the safer option and are listed in §10 for the owner to confirm.
 
-Not in this design (open questions, §11): suffix removal in the stored value and the file name, and eski/yeni
-ünvan as a pair.
+Owner answers of 2026-12-17 are folded in (§0); questions still open are in §11.
+
+## 0. Owner decisions (2026-12-17)
+
+- **The value is read from a range, not a fixed side.** After the label is found, what is read is a rectangle the
+  user sets relative to the label (§3.1 `range_mm`); "to the right" and "below" are only quick fills of that range.
+- **Suffix removal applies to the output too.** "Kaldırılacak ekler" come off the stored value, so naming,
+  index.xlsx and export use the cleaned value, not only page comparison (§5.3).
+- **The file is always named from yeni ünvan.** Eski and yeni ünvan are two variables read by their own labels;
+  the file-name pattern uses the yeni one (`{Yeni_Unvan}` or whatever the user calls it). Nothing in code picks
+  between them. Whether either may split a document is still open (§11 Q2).
+- **Hüviyet stays optional.** No conditional "required unless" rule.
+- **Trial first.** Label finding is measured on a few real scans before building (§12).
 
 ---
 
@@ -69,8 +80,8 @@ Section(page, box_mm)                                    # unchanged: fixed box
 Section(page, box_mm, anchor=Anchor(...))                # label section
 Anchor(
     labels: list[str],          # user-entered variants, e.g. ["Şube ünvanı", "İşletmenin ünvanı", "Ünvanı"]
-    side: "sag" | "alt",        # value to the right of the label, or below it
-    reach_mm: float,            # how far the value region extends from the label (sag: width, alt: height)
+    range_mm: (x0, y0, x1, y1), # the value region in mm, measured from the label: x from the label's right
+                                # edge, y from the label line's top edge; negative values allowed
     strip: bool = False,        # read only a pixel strip after the label (§4)
     ink: "hepsi" | "koyu" = "hepsi",  # "koyu": ignore coloured ink (stamps) inside the region (§4.3)
 )
@@ -89,12 +100,13 @@ nothing to explain: "Etiket bu alanda aranır."
    half a word height). For each label variant, longest first, slide over each line; a phrase matches when its
    comparison key is within `max(1, len // 6)` edits of the label's key. The first variant that matches wins;
    among several matches of that variant, the one closest to the search area's top-left wins (reading order).
-3. **Place the value region** from the matched label's pixel box:
-   - `sag`: from the label's right edge (+1 mm) to `reach_mm` further right; vertically the label line's height
-     plus 25 % above and below.
-   - `alt`: from the label's bottom edge to `reach_mm` below; horizontally from the label's left edge to the
-     search area's right edge.
-   The region is clipped to the page.
+3. **Place the value region** from the matched label's pixel box and the section's `range_mm`: the rectangle
+   `x0..x1` mm from the label's right edge and `y0..y1` mm from the label line's top edge, converted with the
+   page's DPI and clipped to the page. Two quick fills set the range for the common cases:
+   - **Sağında** (right): `(1, -1, 80, line height + 1)`, the rest of the label's line, 80 mm long;
+   - **Altında** (below): `(-label width, line height, search area's right edge, line height + 12)`, the line
+     under the label.
+   The user then widens or moves the range on the example page; the range, not the quick fill, is stored.
 4. **Read the value.** Crop the region and call `read_region` (with the existing region preprocessing), exactly
    as a box section does today. Reading the crop again is more accurate than reusing the page words, and keeps one
    reading path.
@@ -113,7 +125,7 @@ yields a confident value.
 
 ### 3.3 Template revision and compatibility
 
-- `template_revision` includes the anchor (labels, side, reach, strip, ink): changing them changes what is read,
+- `template_revision` includes the anchor (labels, range, strip, gap, ink): changing them changes what is read,
   so pages read before are read again by grouping and "Yalnızca eksikleri oku".
 - A template that uses **any** label section is written as `TEMPLATE_FORMAT_VERSION = 2`; one without stays 1. An
   older Evrakçı refuses a version-2 template ("Bu şablon daha yeni bir Evrakçı ile yapılmış.") instead of silently
@@ -126,14 +138,15 @@ signature or neighbouring column overlaps the area, or where the owner wants not
 
 ### 4.1 Placing the strip
 
-Inside the `sag` region of §3.2 (strip is only for `side="sag"`; `alt` with strip is refused with a message):
+Inside the value range of §3.2 (a strip runs along the label's line, so it needs a range whose `x0` is right of
+the label; a range wholly below the label with strip on is refused with a message):
 
 1. **Vertical extent.** Take the label's pixel box, widen it by 15 % of its height, and compute the row profile
    (dark pixels per row) of that band in the binarised page. The strip is the run of rows around the label's
    centre whose ink exceeds 5 % of the row width, plus 2 px — the label's own text line, measured, not guessed.
 2. **Horizontal end.** Walk the column profile of that band from the label's right edge to the right. The strip
    ends at the first gap of blank columns wider than `gap_mm` (default 8 mm, user-settable) after some ink has
-   been seen, or at `reach_mm`. A wide blank gap means "the value ended, what follows is another column or a
+   been seen, or at the range's right end (`x1`). A wide blank gap means "the value ended, what follows is another column or a
    stamp edge".
 3. **Read** the strip crop with `read_region`.
 
@@ -184,6 +197,16 @@ matches all of it.
 - **Grouping key.** A page whose key reading matches no shape is treated like an unreadable key (it stays in the
   current run, marked `okunamadi`), so a misread sicil number never starts a new document by itself.
 
+### 5.3 Suffix removal in the stored value (owner decision)
+
+`Template.strip_suffixes: list[str]` ("Kaldırılacak ekler"), user-entered, e.g. "ŞUBESİ", "MERKEZİ". After a
+variable is read, a listed text at the **end** of the value (Turkish case ignored, trailing spaces and punctuation
+around it ignored) is removed, longest first, once. The cleaned text is the stored value, so naming, index.xlsx,
+the vote and export all use it. The raw reading stays in `SectionReading.text`, so Değerler can show what was on
+the page. Which variables it applies to is per variable (`Variable.strip_suffixes: bool`, default off), so a
+suffix list for Ünvan never cuts an address. Because it changes stored values, the list **is** part of
+`template_revision` (pages are re-read, which also re-cleans them).
+
 `template_revision` does **not** include shapes (they do not change what is read, only how it is judged), so
 adding a shape does not force a re-read; the vote and flags are recomputed on the stored readings.
 
@@ -192,8 +215,10 @@ adding a shape does not force a re-read; the vote and flags are recomputed on th
 Under `evrakci sablon` (existing group), all optional:
 
 ```
-sablon etiket   SABLON DEGISKEN BOLUM --etiket "Şube ünvanı" --etiket "Ünvanı" [--yon sag|alt]
-                [--uzunluk MM] [--serit] [--bosluk MM] [--murekkep hepsi|koyu]
+sablon etiket   SABLON DEGISKEN BOLUM --etiket "Şube ünvanı" --etiket "Ünvanı"
+                [--aralik X0 Y0 X1 Y1 | --sag | --alt] [--serit] [--bosluk MM] [--murekkep hepsi|koyu]
+sablon ek       SABLON ekle "ŞUBESİ" | kaldir N | listele    # Kaldırılacak ekler
+sablon ek       SABLON DEGISKEN acik|kapali                # apply them to this variable
 sablon etiket   SABLON DEGISKEN BOLUM --kaldir          # back to a plain box section
 sablon bicim    SABLON DEGISKEN ekle "####" | kaldir N | listele
 sablon test     ...                                      # existing "try on an example", now also prints
@@ -206,9 +231,12 @@ other `sablon` commands.
 ## 7. Window (existing Şablonlar screen only)
 
 - The section editor already shows a box drawn on the example page. It gains a **"Etikete göre bul"** check box.
-  When on, the drawn box is labelled "Arama alanı", and three fields appear under it: **Etiketler** (one per line),
-  **Yön** (Sağında / Altında), **Uzunluk (mm)**; plus **"Yalnızca şerit oku"** with **Boşluk (mm)**, and
-  **"Renkli mürekkebi yok say"**.
+  When on, the drawn box is labelled "Arama alanı", and fields appear under it: **Etiketler** (one per line),
+  **Okunacak aralık (mm)** (four numbers, with **Sağında** / **Altında** buttons that fill them), plus
+  **"Yalnızca şerit oku"** with **Boşluk (mm)**, and **"Renkli mürekkebi yok say"**. The range is also drawn on
+  the example page and can be dragged.
+- The "Gruplama…" dialog (already on this branch) gains **"Kaldırılacak ekler"**, and each variable a
+  **"Ekleri kaldır"** check box.
 - On the example page, after "Dene", the found label is outlined and the value region (or strip) is drawn, so the
   user sees what will be read. A missing label shows the problem text where the region would be.
 - The variable's inspector gains **"Biçimler"**: a small list with Ekle/Kaldır, and a one-line hint
@@ -251,7 +279,9 @@ All with synthetic pages (`samples/synthetic/`, the `synthetic.py` helper), neve
 3. Several matches: reading order (top-left first) wins, flagged with lower confidence.
 4. The value is read again from the crop, not taken from the page words.
 5. Strip: label line height + 15 %, row ink threshold 5 %, ends at a blank gap of 8 mm (user-settable) or the
-   reach.
+   the range's right end.
+11. A suffix is removed only at the end of a value, once, longest first; only on variables that opt in.
+12. Quick fills: Sağında = rest of the line, 80 mm; Altında = the next line, 12 mm tall.
 6. Coloured-ink removal is off by default.
 7. A value that fails its shapes is flagged, never changed; a one-substitution fix is only a suggestion.
 8. A grouping key that fails its shapes counts as unreadable: it never cuts on its own.
@@ -260,19 +290,22 @@ All with synthetic pages (`samples/synthetic/`, the `synthetic.py` helper), neve
 
 ## 11. Open questions for the owner
 
-- **Q1 (note 4) Suffix removal in the stored value and file name.** Today equivalents apply only when comparing.
-  Should the template also have "Kaldırılacak ekler" applied to the stored value (and so to the file name and
-  index.xlsx)? Risk: a removed suffix is gone from the output; the raw reading would stay in the job.
-- **Q2 (note 5) Eski and yeni ünvan.** With label sections, "Eski ünvanı" and "Yeni ünvanı" can be two variables.
-  Which one names the file — always yeni, yeni if present else eski, or both? Should both be keys for grouping, or
-  neither?
-- **Q3 Sensitive areas.** Does "read only by placement" mean (a) the value must come only from the strip (this
-  design), or also (b) the page text layer at export must not contain those areas (blank them in the searchable
-  layer)? (b) is a privacy rule and changes export.
-- **Q4 Owner identity (hüviyet).** Should a missing hüviyet on a Ltd. Şti. page be fine silently (today: optional),
-  or should the template say "required unless Ünvan contains LTD"? The second needs a conditional rule the code does
-  not have.
-- **Q5 Label lists.** Do you want to type the label variants per template (this design), or keep a shared list per
-  field name across templates? A shared list is convenient but is a second place where field knowledge lives.
-- **Q6 Research depth.** This draft's §2 is from known practice. Do you want a short trial on a few real scans
-  (kept in `data/`, never committed) before building, to measure label hits and strip accuracy?
+Answered on 2026-12-17 (see §0): range instead of a side (was part of §3), suffixes in the output (Q1), the file
+named from yeni ünvan (Q2, first half), hüviyet optional (Q4), trial first (Q6).
+
+- **Q2 (second half) Eski/yeni ünvan and splitting.** May a change in eski or yeni ünvan start a new document
+  (mark it as a grouping key), or are they only voted and used for naming?
+- **Q3 Sensitive areas.** Is reading the value only from the strip enough, or should those areas also be left out
+  of (blanked in) the searchable text layer of the exported PDF, so their text cannot be searched or copied?
+- **Q5 Label lists.** Type the label variants inside each template (this design), or keep one shared list per field
+  name (e.g. every template's "Ünvan" uses the same variants)? Shared is less typing across many templates but is a
+  second place where field knowledge lives and changes every template at once.
+
+## 12. Trial before building (owner said yes)
+
+A throwaway script (not committed) runs only steps 1–3 of §3.2 on real scans: page OCR, label search with a few
+label variants per field, and the value range. It reports, per field: pages where a label was found, where none was
+found, and where two were found; and saves crops of the found label and range for eyeballing. Scans stay outside
+git (`data/`, git-ignored). Results go in this section before any code is written.
+
+Status: not run yet — no real scans were found on the development machine; waiting for their location.

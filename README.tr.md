@@ -160,13 +160,19 @@ evrakci etiket-listesi listele                                    # ayrıca: kal
 **Pencerede (Şablonlar).** Bir kutuyu seçip **Etikete göre bul**'u işaretleyin: kutu artık bir
 *arama alanıdır*. **Etiketler** kutusuna sayfadaki etiketi yazın (her satıra bir yazılış),
 isterseniz **Ortak liste** seçin. **Okunacak aralık (mm)** dört alanla ayarlanır, **Sağında** ve
-**Altında** düğmeleri etiketin ölçüsüne göre hazır aralık koyar. Aralığı sayfa üzerinde sürükleyip
-değiştirmek henüz yok: yalnızca alanlar ve bu iki düğme. **Dene** (ya da Ctrl+T) bulunan etiketi
-çerçeveler ve okunan aralığı çizer; etiket bulunamazsa nedenini yazar. Sayfalar hiçbir zaman
-yeniden sıralanmaz: etiket aramak yalnızca değerin yerini belirler.
+**Altında** düğmeleri, gösterilen örnekte bulunan etiketin ölçüsüne göre hazır aralık koyar.
+Etiket orada henüz bulunmadıysa, arama alanının sol kenarında 4 mm yüksekliğinde ve 22 mm
+genişliğinde bir etiket varsayılır (komut satırı her zaman böyle yapar). Aralığı sayfa üzerinde
+sürükleyip değiştirmek henüz yok: yalnızca alanlar ve bu iki düğme. Her değişiklikten sonra
+gösterilen örnek yeniden okunur: bulunan etiket çerçevelenir ve okunan aralık çizilir; etiket
+bulunamazsa nedeni yazılır. **Bütün örneklerde dene** (Ctrl+T) bütün örnekleri okur. Sayfalar
+hiçbir zaman yeniden sıralanmaz: etiket aramak yalnızca değerin yerini belirler.
 
 **Biçimler.** Şablonlar'daki **Biçimler…** düğmesi, değişken için biçim listesini açar
-(`#` rakam, `@` harf, `+` bir ya da daha çok). Uymayan okuma kontrol için işaretlenir.
+(`#` rakam, `@` harf, `+` bir ya da daha çok). Uymayan okuma kontrol için işaretlenir. Biçim,
+ekler çıkarıldıktan sonra saklanan değere bakar. Biçim eklemek ya da kaldırmak yeniden okuma
+gerektirmez: okunmuş değerler Değerler, Kontrol ve dışa aktarmada biçimlerin şimdiki hâline göre
+yeniden değerlendirilir.
 
 **Ortak etiket listeleri.** Aynı alanın farklı yazılışlarını (örneğin "Ünvanı", "Şube ünvanı")
 bir kez yazıp birçok şablonda kullanmak için **Ortak liste** > **Düzenle…**. Liste, şablon dışa
@@ -174,20 +180,21 @@ aktarılırken birlikte taşınır.
 
 **Hassas alan.** Bölümde **Hassas alan** işaretliyse, o alanın metni dışa aktarılan PDF'in *metin
 katmanına* girmez (aranamaz, kopyalanamaz). Sayfa görüntüsü aynen kalır: alan kağıtta olduğu gibi
-görünür. Etiketi bulunamayan sayfada o sayfanın metin katmanı hiç yazılmaz.
+görünür. Etiketi bulunamayan sayfada o sayfanın metin katmanı hiç yazılmaz. Değer yine de
+okunur: Değerler'de, `index.xlsx`'te ve ad kalıbı kullanıyorsa dosya adında görünmeye devam eder.
 
 Mürekkep ve renk süzgeci bu sürümde yok: kaşe ve mühürler yalnızca işaretlenir, süzülmez.
 
 | | |
 |---|---|
-| ![Etikete göre bul ve Dene sonucu](docs/screenshots/label-reading/sablonlar-etiket.png) | ![Ortak etiket listesi](docs/screenshots/label-reading/etiket-listesi.png) |
+| ![Etikete göre bul ve okunan örnek](docs/screenshots/label-reading/sablonlar-etiket.png) | ![Ortak etiket listesi](docs/screenshots/label-reading/etiket-listesi.png) |
 
 ### İçeriğe göre bölme (değere göre bölme)
 
 Her sayfası ayrı PDF olan taramalar için: sayfadaki bir değer (örneğin sicil numarası)
 değiştiğinde yeni belge başlar. Şablonda bir ya da daha çok değişkeni **gruplama anahtarı**
-yapın; sayfalar okunur, anahtar değişen yerden kesilir ve her grupta en çok görülen okuma
-kazanır (oylama). Yakın yanlış okumalar (şablonun benzerlik payı içinde, varsayılan 1 karakter)
+yapın; sayfalar okunur, firmanın değiştiği yerden kesilir (aşağıda *Firma bağlama*) ve her
+grupta en çok görülen okuma kazanır (oylama). Yakın yanlış okumalar (şablonun benzerlik payı içinde, varsayılan 1 karakter)
 ve eşdeğer yazımlar ("LİMİTED ŞİRKETİ" = "LTD. ŞTİ.") aynı değer sayılır. Şüpheli kesimler
 sessizce karara bağlanmaz, kontrol için işaretlenir.
 
@@ -222,11 +229,25 @@ PDF'leri alır; penceredeki **Klasör ekle** alt klasörlerdekileri de alır.
 
 **Firma bağlama (yaratılış sırası boyunca).** Şablonda bir değişkeni **Firma adı** yapın (aynı
 değişken hem gruplama anahtarı hem firma adı olamaz). Bölme, belgeleri sayfaların yaratılış sırası
-boyunca keser; bir belge kesintisiz bir dizidir ve süre tek başına asla kesmez. İki firmanın anahtarını
-birden taşıyan sayfa ve iki firmayı birleştiren sayfa belirsiz işaretlenir. Belirsiz bir kesimi doğruysa
-**Kontrol**'de sağ tık menüsündeki **Kesimi onayla** ile (komut satırı: `evrakci is kesim-onayla <no> 57`)
-onaylayın; bir sonraki bölmede yeniden işaretlenmez. Sayfalar hiçbir zaman yeniden sıralanmaz.
-Gruplama… ayarlarında **Kaldırılacak ekler** ("ŞUBESİ", "LTD. ŞTİ." gibi) saklanan değerden çıkarılır.
+boyunca keser; bir belge kesintisiz bir dizidir ve zaman (saat) tek başına asla kesmez. Her sayfa
+anahtarlarının firmasını, anahtarı yoksa adlarının ait olduğu firmayı alır; art arda iki sayfa
+farklı firmalara aitse yeni belge başlar:
+
+- **Arada kalan:** aynı firmanın iki sayfası arasındaki her şey o firmaya aittir; aradaki bir
+  sayfa başka bir firmanın güvenilir anahtarını taşıyorsa sıra korunur, o sayfanın çevresinden
+  kesilir ve iki kesim de belirsiz işaretlenir (`karisik`).
+- **Komşu:** yalnızca firma adı taşıyan ve hiçbir firmaya (ya da iki firmaya) uyan sayfa, adları
+  benzerlik payı içinde kalan önceki ya da sonraki belgeye katılır; ikisi de uymuyorsa ya da ikisi
+  de uyuyorsa önceki belgede kalır ve `okunamadi` işaretlenir.
+- **Tekrar (`tekrar`):** daha sonra yeniden görünen bir firma orada yeni belge başlatır ve belirsiz
+  işaretlenir ("Bu firma daha önce de geçti").
+
+İki firmanın anahtarını birden taşıyan sayfa ve iki firmayı birleştiren sayfa belirsiz
+işaretlenir. Belirsiz bir kesimi doğruysa **Kontrol**'de sağ tık menüsündeki **Kesimi onayla** ile
+(komut satırı: `evrakci is kesim-onayla <no> 57`) onaylayın; bir sonraki bölmede yeniden
+işaretlenmez. Sayfalar hiçbir zaman yeniden sıralanmaz. Gruplama… ayarlarında **Kaldırılacak
+ekler** ("ŞUBESİ", "LTD. ŞTİ." gibi), **Ekleri kaldır** işaretli değişkenlerin saklanan
+değerinden çıkarılır.
 
 ![Kaldırılacak ekler](docs/screenshots/label-reading/sablonlar-gruplama-ekler.png)
 

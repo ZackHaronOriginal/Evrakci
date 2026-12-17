@@ -58,12 +58,14 @@ class ValueSource:
     revision: str = ""  # template_revision() when read; "" for jobs saved before it existed
 
 
-# Why a page was marked uncertain by content grouping (GroupMark.reason); the other reasons are
-# "elle" (staff added the cut), "kaldirildi" (staff removed it) and "onaylandi" (staff checked a
-# flagged mark and kept it as it is; it keeps the mark's `cut` and is never uncertain again).
-# "aralik": a plan's range began
-# inside a document, so the plan cut there without knowing the pages before it. "tekrar": a firm
-# that already had a document earlier in the range starts another one.
+# Why a page was marked uncertain by content grouping (GroupMark.reason). "aralik": a plan's
+# range began inside a document, so the plan cut there without knowing the pages before it.
+# "tekrar": a firm that already had a document earlier in the range starts another one.
+# "tek_sayfa" is no longer made (grouping by firm replaced the one-page fold); it stays only so
+# that jobs saved before still show their marks as uncertain.
+# The other reasons are staff's: "elle" (staff added the cut), "kaldirildi" (staff removed it)
+# and "onaylandi" (staff checked a flagged mark and kept it as it is; it keeps the mark's `cut`
+# and is never uncertain again).
 UNCERTAIN_REASONS = ("karisik", "benzer", "tek_sayfa", "okunamadi", "aralik", "tekrar")
 STAFF_REASONS = ("elle", "kaldirildi", "onaylandi")  # a regrouping keeps these marks
 

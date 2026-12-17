@@ -88,7 +88,7 @@ class Anchor:
                 raise TemplateError("Etiket boş olamaz.")
             if _has_hidden_characters(cleaned):
                 raise TemplateError(
-                    "Etikette görünmeyen veya özel karakter var. Etiketi yeniden yazın.")
+                    "Etikette görünmeyen veya özel karakter var, etiketi yeniden yazın.")
             labels.append(cleaned)
         if self.shared is not None:
             if not isinstance(self.shared, str) or not self.shared.strip():

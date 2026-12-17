@@ -485,8 +485,8 @@ def delete_list(args, _jobs) -> int:
         raise UserError(f"Ortak etiket listesi yok: {args.ad}")
     users = used_by(item.name, store)
     if users:
-        raise UserError(f"Ortak liste şu şablonlarda kullanılıyor: {', '.join(users)}. "
-                        "Önce şablonlardan ayırın.")
+        raise UserError("Ortak liste şablonlarda kullanıldığı için önce şablonlardan ayırın: "
+                        f"{', '.join(users)}.")
     store.label_lists().delete(item.name, store)
     print(f"Ortak etiket listesi silindi: {item.name}")
     return 0
@@ -728,7 +728,7 @@ def add_commands(commands: argparse._SubParsersAction) -> None:
         (("--bosluk",), {"type": float, "metavar": "MM",
                          "help": "bu kadar boşluk değeri bitirir (varsayılan 8)"}),
         (("--hassas",), {"action": "store_true",
-                         "help": "alan dışa aktarılan metin katmanında saklanır"}),
+                         "help": "bu alan dışa aktarılan PDF'nin aranabilir metninde yer almaz"}),
         (("--kaldir",), {"action": "store_true", "help": "bölümü yeniden düz kutu yapar"}),
     )
     command(

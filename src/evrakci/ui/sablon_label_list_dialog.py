@@ -46,8 +46,8 @@ class LabelListDialog(QDialog):
         new = QVBoxLayout(self.new_box)
         new.setContentsMargins(0, 0, 0, 0)
         new.setSpacing(m.size("s2"))
-        self.new_note = QLabel("Ortak liste seçilmedi. Yeni bir liste oluşturun: aynı alanın "
-                               "etiketleri tüm şablonlarda tek yerden yönetilir.")
+        self.new_note = QLabel("Ortak liste seçilmedi; yeni bir liste oluşturursanız aynı "
+                               "alanın etiketleri tüm şablonlarda tek yerden yönetilir.")
         self.new_note.setWordWrap(True)
         new.addWidget(self.new_note)
         self.name = QLineEdit()

@@ -161,7 +161,7 @@ def test_label_list_commands(tmp_path, capsys):
     capsys.readouterr()
     assert lists("sil", "Ünvanlar") == 2  # used by a template
     err = capsys.readouterr().err
-    assert "Ortak liste şu şablonlarda kullanılıyor: Belge" in err
+    assert "önce şablonlardan ayırın: Belge" in err
     assert run("etiket", tid, "Ünvan", "1", "--kaldir") == 0
     assert lists("sil", "Ünvanlar") == 0
     assert lists("sil", "Ünvanlar") == 2

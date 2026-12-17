@@ -344,7 +344,11 @@ def test_style_metrics_and_hints(applied, qapp):
     assert st is not None and st.objectName() == "evrakci"
     assert st.pixelMetric(QStyle.PixelMetric.PM_SmallIconSize) == 16
     assert st.pixelMetric(QStyle.PixelMetric.PM_ToolBarIconSize) == 20
+    st.set_show_underlines(False)  # the style is shared: an earlier Alt test may leave it on
     assert st.styleHint(QStyle.StyleHint.SH_UnderlineShortcut) == 0
+    st.set_show_underlines(True)
+    assert st.styleHint(QStyle.StyleHint.SH_UnderlineShortcut) == 1
+    st.set_show_underlines(False)
     applied.set_reduced_motion(True)
     assert st.styleHint(QStyle.StyleHint.SH_Widget_Animation_Duration) == 0
 

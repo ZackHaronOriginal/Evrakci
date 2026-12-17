@@ -68,6 +68,7 @@ setup(
                 "pikepdf",
                 "pypdfium2",
                 "zxingcpp",
+                "numpy",  # templates.locate reads label positions with it
                 "segno",
                 "openpyxl",
                 "platformdirs",
@@ -84,7 +85,7 @@ setup(
                 "tkinter", "readline", "curses", "_curses", "dbm.gnu", "_gdbm",
                 "pandas", "rapidocr", "onnxruntime", "cv2", *UNUSED_QT,
                 # Never needed; only ever picked up from whatever else the build machine has.
-                "numpy", "requests", "urllib3", "certifi", "idna", "yaml", "dotenv",
+                "requests", "urllib3", "certifi", "idna", "yaml", "dotenv",
                 "dateutil", "defusedxml",
             ],
             "include_files": include_files,

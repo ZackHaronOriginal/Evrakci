@@ -15,6 +15,7 @@ dependencies = [
     "segno>=1.6",        # BSD-3-Clause: QR code generation
     "zxing-cpp>=2.2",    # Apache-2.0: QR code reading
     "platformdirs>=4.0", # MIT: app data folder
+    "numpy>=1.26",       # BSD-3-Clause (wheels bundle OpenBLAS, BSD-3): label and strip pixel counts
 ]
 
 [project.optional-dependencies]

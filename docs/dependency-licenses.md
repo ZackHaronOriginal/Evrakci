@@ -16,6 +16,7 @@ library, and tools run as separate programs.
 | segno | BSD-3-Clause | Library (QR generation) | ✅ |
 | zxing-cpp | Apache-2.0 | Library (QR reading) | ✅ |
 | platformdirs | MIT | Library (app data folder) | ✅ |
+| numpy (its wheels bundle OpenBLAS) | BSD-3-Clause (OpenBLAS: BSD-3-Clause) | Library (label and strip pixel counts) | ✅ |
 | OCRmyPDF | MPL-2.0 | Library | ✅ |
 | Tesseract + official Turkish data (`tur_fast`, `tur` standard, `tur_best`) | Apache-2.0 | External program and data files (SHA-256 pinned) | ✅ |
 | rapidocr (optional extra `rapidocr`) | Apache-2.0 | Library | ✅ |

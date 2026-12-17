@@ -11,6 +11,7 @@ jsonschema-specifications
 lxml
 markdown-it-py
 mdurl
+numpy
 ocrmypdf
 openpyxl
 packaging

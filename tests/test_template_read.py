@@ -351,6 +351,17 @@ def test_shared_name_without_lists_is_not_found_not_a_crash(tmp_path):
     assert read_document(t, 1, blank, engine, lists)[t.variables[0].key].value == "Örnek A.Ş."
 
 
+def test_missing_shared_list_is_named_even_when_own_labels_are_read():
+    engine = LabelEngine([w("Şube", 300, 400)])
+    t = label_template("Şube", shared="Ortak")
+    value = read_by_name(t, 1, blank, engine)["Ünvan"]
+    assert value.value == "Örnek A.Ş."  # the own labels still read the value
+    assert value.readings[0].problem == "Ortak etiket listesi yok: Ortak"
+    t = label_template("Yok", shared="Ortak")  # not found: the missing list is the reason
+    value = read_by_name(t, 1, blank, engine)["Ünvan"]
+    assert value.flagged and value.readings[0].problem == "Ortak etiket listesi yok: Ortak"
+
+
 def test_engine_without_words_is_not_found():
     engine = LabelEngine([])
     value = read_by_name(label_template("Şube"), 1, blank, engine)["Ünvan"]

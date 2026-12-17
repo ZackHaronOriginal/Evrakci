@@ -141,7 +141,7 @@ def _apply_template(item: ExportItem, job: Job, document: Document, template,
         item.checks.append("şablon bulunamadı")
         return
     item.template_name = template.name
-    stored = current_values(job, document)
+    stored = current_values(job, document, template)  # judged by the shapes as they are now
     if stored is None:
         item.checks.append("değerler okunmadı")
         return

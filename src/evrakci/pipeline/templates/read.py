@@ -27,7 +27,7 @@ from evrakci.pipeline.templates.locate import (
     value_region,
 )
 from evrakci.pipeline.templates.model import Section, Template, TemplateError
-from evrakci.pipeline.templates.shapes import matches, shape_suggestion
+from evrakci.pipeline.templates.shapes import matches, shape_problem, shape_suggestion
 from evrakci.pipeline.templates.values import SectionReading, VariableValue, strip_suffix
 
 __all__ = ["NO_PAGE", "OUTSIDE", "ExampleWeakness", "LabelFinding", "SectionReading",
@@ -90,15 +90,17 @@ def _matched_text(lines: list[Line], box: Box) -> str:
 def _read_label(section: Section, number: int, page: Image.Image, lines: list[Line],
                 template: Template, engine: OcrEngine, lists, report=None) -> SectionReading:
     anchor = section.anchor
+    missing = None  # why the named shared list could not be used
     try:
         labels = resolved_labels(anchor, lists if lists is not None else {})
     except TemplateError as error:  # shared list not available: never a crash
-        labels = list(anchor.labels)
+        labels, missing = list(anchor.labels), str(error)
         if not labels:
-            return SectionReading(number, "", 0.0, str(error))
+            return SectionReading(number, "", 0.0, missing)
     match = _find(section, page, lines, labels, template)
     if match is None:
-        return SectionReading(number, "", 0.0, "Etiket bulunamadı: " + ", ".join(labels))
+        return SectionReading(number, "", 0.0, missing or
+                              "Etiket bulunamadı: " + ", ".join(labels))
     region = _value_box(section, match, page)
     if report is not None:
         report(_matched_text(lines, match.box), region, match.box)
@@ -109,7 +111,8 @@ def _read_label(section: Section, number: int, page: Image.Image, lines: list[Li
     confidence = result.confidence * (1 - EDIT_PENALTY * match.edits)
     if match.count > 1:
         confidence *= REPEAT_FACTOR
-    return SectionReading(number, text, confidence, REPEATED if match.count > 1 else None)
+    return SectionReading(number, text, confidence,
+                          missing or (REPEATED if match.count > 1 else None))
 
 
 def read_document(
@@ -164,9 +167,11 @@ def read_document(
                 result = engine.read_region(page.crop(box))
                 text, confidence, problem = normalize(result.text), result.confidence, None
             confident = bool(text) and confidence >= template.min_confidence
-            if confident and not matches(text, variable.shapes):
+            # the shape judges the stored (cleaned) value, as grouping and export do
+            if confident and not matches(clean(text, variable.strip_suffixes),
+                                         variable.shapes):
                 confident = False
-                problem = "Biçime uymuyor: " + ", ".join(variable.shapes)
+                problem = shape_problem(variable.shapes)
             reading = SectionReading(number, text, confidence, problem)
             readings.append(reading)
             if confident:
@@ -179,14 +184,15 @@ def read_document(
             )
         else:
             read = sorted((r for r in readings if r.text), key=lambda r: -r.confidence)
-            suggestion = read[0].text if read else ""
+            suggestion = clean(read[0].text, variable.strip_suffixes) if read else ""
             for r in read:
-                fixed = shape_suggestion(r.text, variable.shapes)
+                fixed = shape_suggestion(clean(r.text, variable.strip_suffixes),
+                                         variable.shapes)
                 if fixed:
                     suggestion = fixed
                     break
             values[variable.key] = VariableValue(
-                "", 0.0, None, True, clean(suggestion, variable.strip_suffixes), tuple(readings)
+                "", 0.0, None, True, suggestion, tuple(readings)
             )
     return values
 

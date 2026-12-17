@@ -50,6 +50,7 @@ from evrakci.pipeline.runs import VoteLine, document_vote
 from evrakci.pipeline.templates.label_lists import lists_of
 from evrakci.pipeline.templates.model import Template, template_revision
 from evrakci.pipeline.templates.read import read_document
+from evrakci.pipeline.templates.shapes import judged
 from evrakci.ui import icons, refusals, theme
 from evrakci.ui.actions import tooltip_for
 from evrakci.ui.chrome import make_icon
@@ -144,6 +145,7 @@ def build_rows_fast(job: Job, documents, templates: Mapping[str, Template]) -> l
         template = templates.get(template_id)
         cells = []
         if template is not None:
+            values = judged(template, values)  # by the shapes as they are now
             for variable in template.variables:
                 cells.append(make_cell(variable, values.get(variable.key)
                                        if values is not None else None))
@@ -1527,7 +1529,7 @@ class DegerlerScreen(QWidget):
                 stored = cell.suggestion
                 action = confirm
             before = controller.undo_stack.index()
-            controller.run(text, lambda job: action(job, row.document, cell.key))
+            controller.run(text, lambda job: action(job, row.document, cell.key, row.template))
             landed = self._tag_step(controller, before, row, cell)
             self.refresh()
             self._sample_progress()
@@ -1560,7 +1562,7 @@ class DegerlerScreen(QWidget):
 
         def apply(job) -> None:
             for row, cell in doable:
-                confirm(job, row.document, cell.key)
+                confirm(job, row.document, cell.key, row.template)
 
         before = controller.undo_stack.index()
         controller.run(f"{len(doable)} değeri onayla", apply)
@@ -1654,7 +1656,7 @@ class DegerlerScreen(QWidget):
                 not cell.value.flagged or cell.suggestion):
             # Enter on what the editor showed: confirm it, like Onayla (keeps the Güven %)
             before = controller.undo_stack.index()
-            controller.run(UNDO_TEXT, lambda job: confirm(job, row.document, key))
+            controller.run(UNDO_TEXT, lambda job: confirm(job, row.document, key, row.template))
             if self._tag_step(controller, before, row, cell):
                 self._edit_line = self._accepted_line(controller, row, cell)
             return

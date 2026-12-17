@@ -795,7 +795,7 @@ def _read_one(args, store, job, document, template_id, templates, engine) -> str
         return f": {error}"
     store_reading(job, document, template.id, values,
                   template_revision(template, lists_of(templates)))
-    values = current_values(job, document)
+    values = current_values(job, document, template)
     names = template.names_by_key()
     summary = ", ".join(f"{names[k]}={v.value or '?'}" for k, v in values.items())
     mark = " [kontrol]" if any(v.flagged for v in values.values()) else ""
@@ -830,7 +830,7 @@ def list_values(args: argparse.Namespace, store: JobStore) -> int:
         positions = positions_text([job.position_of(p) for p in document.page_ids])
         name = template.name if template else "şablon bulunamadı"
         print(f"{number}. belge ({name}) sayfa {positions}")
-        values = current_values(job, document)
+        values = current_values(job, document, template)
         if template is None or values is None:
             print("  değerler okunmadı")
             continue
@@ -872,6 +872,9 @@ def fix_value(args: argparse.Namespace, store: JobStore) -> int:
         key = template.variable(args.ad).key
     except TemplateError as error:
         raise UserError(str(error)) from None
+    stored = current_values(job, document)
+    if stored is not None:  # the edit acts on the value as `is degerler` shows it
+        stored.update(current_values(job, document, template))
     try:
         if args.oneri:
             accept_suggestion(job, document, key)

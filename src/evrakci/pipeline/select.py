@@ -297,7 +297,7 @@ def guven_findings(job: Job, templates: Mapping[str, Template | None]) -> list[F
         template_id, _ = document_template(job, item.document)
         template = templates.get(template_id) if template_id is not None else None
         if template is not None:
-            values = current_values(job, item.document) or {}
+            values = current_values(job, item.document, template) or {}
             size = len(item.document.page_ids)
             for variable in template.variables:
                 value = values.get(variable.key)

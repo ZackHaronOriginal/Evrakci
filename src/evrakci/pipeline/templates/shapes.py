@@ -8,11 +8,16 @@ here knows any field.
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from dataclasses import replace
 
-from evrakci.pipeline.templates.model import TemplateError
+from evrakci.pipeline.templates.model import Template, TemplateError, Variable
+from evrakci.pipeline.templates.values import SectionReading, VariableValue, strip_suffix
 
-__all__ = ["compile_shape", "matches", "shape_suggestion"]
+__all__ = ["SHAPE_PROBLEM", "compile_shape", "judge_value", "judged", "matches",
+           "shape_problem", "shape_suggestion"]
+
+SHAPE_PROBLEM = "Biçime uymuyor"  # a reading's problem when it fits none of the shapes
 
 _DIGIT = "[0-9]"
 _LETTER = r"[^\W\d_]"
@@ -81,3 +86,75 @@ def shape_suggestion(value: str, shapes: Sequence[str]) -> str | None:
             if any(p.fullmatch(fixed) for p in patterns):
                 fixes.add(fixed)
     return next(iter(fixes)) if len(fixes) == 1 else None
+
+
+def shape_problem(shapes: Sequence[str]) -> str:
+    """"Biçime uymuyor: ###, ####": the problem of a reading that fits none of `shapes`."""
+    return f"{SHAPE_PROBLEM}: " + ", ".join(shapes)
+
+
+def _misfit(reading: SectionReading) -> bool:
+    return (reading.problem or "").startswith(SHAPE_PROBLEM)
+
+
+def judge_value(template: Template, variable: Variable, value: VariableValue,
+                flag_misfits: bool = True) -> VariableValue:
+    """A stored value judged again by the variable's shapes as they are now (spec 2026-12-17
+    section 5.2): shapes are not part of `template_revision`, so adding or removing one never
+    forces a re-read, and the flag is recomputed on the stored readings instead.
+
+    - A confident value that fits no shape now is flagged ("Biçime uymuyor: ..."); it is never
+      changed silently: what was read becomes the suggestion (or its one-character fix).
+    - A value flagged only because a reading fit no shape is confident again once that
+      reading fits (the first one, in stored order, that is still above the threshold).
+
+    A value staff typed or accepted (`edited`) is theirs and is left as it is. The vote, which
+    weighs misfits itself, passes `flag_misfits=False` and gets only the second step."""
+    if value.edited:
+        return value
+    shapes = variable.shapes
+
+    def clean(text: str) -> str:
+        return strip_suffix(text, template.strip_suffixes) if variable.strip_suffixes else text
+
+    if value.flagged:
+        for i, reading in enumerate(value.readings):
+            if (_misfit(reading) and reading.text
+                    and reading.confidence >= template.min_confidence
+                    and matches(clean(reading.text), shapes)):
+                readings = list(value.readings)
+                readings[i] = replace(reading, problem=None)
+                section = reading.section if reading.section >= 0 else None
+                return VariableValue(clean(reading.text), reading.confidence, section, False,
+                                     "", tuple(readings))
+        if shapes and any(_misfit(r) and r.problem != shape_problem(shapes)
+                          for r in value.readings):  # the shapes changed: name the new ones
+            return replace(value, readings=tuple(
+                replace(r, problem=shape_problem(shapes)) if _misfit(r) else r
+                for r in value.readings))
+        return value
+    if not flag_misfits or not value.value or matches(value.value, shapes):
+        return value
+    readings = list(value.readings)
+    chosen = next((i for i, r in enumerate(readings)
+                   if r.text and (r.section == value.section or value.section is None)
+                   and value.value in (r.text, clean(r.text))), None)
+    if chosen is None:
+        section = -1 if value.section is None else value.section
+        readings.append(SectionReading(section, value.value, value.confidence,
+                                       shape_problem(shapes)))
+    else:
+        readings[chosen] = replace(readings[chosen], problem=shape_problem(shapes))
+    suggestion = shape_suggestion(value.value, shapes) or value.value
+    return VariableValue("", 0.0, None, True, suggestion, tuple(readings))
+
+
+def judged(template: Template | None,
+           values: Mapping[str, VariableValue] | None) -> dict[str, VariableValue] | None:
+    """`values` (by variable key) with each value judged by the template's shapes as they are
+    now (see `judge_value`); a new dict, the stored one is left as it is."""
+    if values is None or template is None:
+        return None if values is None else dict(values)
+    variables = {v.key: v for v in template.variables}
+    return {key: judge_value(template, variables[key], value) if key in variables else value
+            for key, value in values.items()}

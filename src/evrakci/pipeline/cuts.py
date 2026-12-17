@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from evrakci.pipeline.job import NO_TEMPLATE, FilterApplication, Job, ValueSource
+from evrakci.pipeline.templates.shapes import judged
 from evrakci.pipeline.templates.values import VariableValue
 
 
@@ -86,10 +87,14 @@ def current_read_error(job: Job, document: Document) -> str | None:
     return None
 
 
-def current_values(job: Job, document: Document) -> dict[str, VariableValue] | None:
+def current_values(job: Job, document: Document,
+                   template=None) -> dict[str, VariableValue] | None:
     """The stored values, only if they were read from exactly this document and template.
 
     After the cuts or the template change, old values must not be used for naming.
+    With `template` (the document's template as it is now) the result is a copy with each
+    value judged by the shapes as they are now (`shapes.judged`): what review, Kontrol and
+    export show. Without it, the stored dict itself (edits change it).
     """
     first = document.page_ids[0]
     source = job.value_sources.get(first)
@@ -101,6 +106,8 @@ def current_values(job: Job, document: Document) -> dict[str, VariableValue] | N
         or source.template_id != template_id
     ):
         return None
+    if template is not None:
+        return judged(template, job.values[first])
     return job.values[first]
 
 

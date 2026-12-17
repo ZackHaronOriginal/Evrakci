@@ -28,6 +28,7 @@ from evrakci.pipeline.cuts import (
 from evrakci.pipeline.job import Job
 from evrakci.pipeline.select import value_page
 from evrakci.pipeline.templates.model import Template, Variable
+from evrakci.pipeline.templates.shapes import judged
 from evrakci.pipeline.templates.values import (
     VariableValue,
     read_text,
@@ -342,7 +343,7 @@ def build_rows(job: Job, documents: list[Document],
         if template_id is None:
             continue
         template = templates.get(template_id)
-        values = current_values(job, document)
+        values = current_values(job, document, template)
         cells = []
         if template is not None:
             for variable in template.variables:
@@ -433,17 +434,22 @@ def draw_sample(rows: list[Row], seed: str, size: int | None = None) -> list[Sam
 
 
 # Edits (run inside JobController.run, so each is one undoable step)
-def _stored(job: Job, document: Document) -> dict[str, VariableValue]:
+def _stored(job: Job, document: Document,
+            template: Template | None = None) -> dict[str, VariableValue]:
+    """The stored values to edit. With the document's template they are first judged by its
+    shapes as they are now, so the edit acts on what the row showed."""
     values = current_values(job, document)
     if values is None:
         raise KeyError("değerler okunmadı")
+    if template is not None:
+        values.update(judged(template, values))
     return values
 
 
-def confirm(job: Job, document: Document, key: str) -> bool:
+def confirm(job: Job, document: Document, key: str, template: Template | None = None) -> bool:
     """Onayla: accept a flagged value's suggestion, or mark what was read as İncelendi.
     False when there is nothing to accept (an unread or empty flagged value)."""
-    values = _stored(job, document)
+    values = _stored(job, document, template)
     value = values.get(key)
     if value is None:
         return False
@@ -457,10 +463,11 @@ def confirm(job: Job, document: Document, key: str) -> bool:
     return True
 
 
-def confirm_read(job: Job, document: Document, key: str) -> bool:
+def confirm_read(job: Job, document: Document, key: str,
+                 template: Template | None = None) -> bool:
     """Okunanla onayla: store what was read, not the suggestion, as İncelendi.
     False when the value has no differing reading to store."""
-    values = _stored(job, document)
+    values = _stored(job, document, template)
     value = values.get(key)
     if value is None or not value.flagged:
         return False

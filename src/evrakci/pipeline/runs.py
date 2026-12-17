@@ -22,7 +22,7 @@ from evrakci.pipeline.ocr.engine import EngineUnavailable, OcrEngine
 from evrakci.pipeline.templates.keys import compare_key, distance
 from evrakci.pipeline.templates.model import Template, template_revision
 from evrakci.pipeline.templates.read import read_document
-from evrakci.pipeline.templates.shapes import matches
+from evrakci.pipeline.templates.shapes import judge_value, matches, shape_problem
 from evrakci.pipeline.templates.values import SectionReading, VariableValue, strip_suffix
 
 __all__ = [
@@ -124,11 +124,14 @@ def _role_values(job: Job, template: Template, pid: str) -> tuple[RoleValue, ...
         value = values.get(variable.key)
         if value is None or not (variable.group_key or variable.firm_name):
             continue
+        value = judge_value(template, variable, value, flag_misfits=False)  # shapes now
         text = value.value
         if value.flagged:
             read = [r for r in value.readings if r.text]
             text = value.suggestion or (max(read, key=lambda r: r.confidence).text
                                         if read else "")
+            if not value.suggestion and variable.strip_suffixes:  # readings are raw
+                text = strip_suffix(text, template.strip_suffixes)
         if text:
             found.append(RoleValue(variable.key, variable.firm_name, text, value.confidence,
                                    value.flagged, matches(text, variable.shapes)))
@@ -360,7 +363,9 @@ def _vote_variable(template: Template, values: list[VariableValue],
         best = max(tied, key=lambda r: r.confidence)
         return Vote(VariableValue("", 0.0, None, True, best.text, candidates), support, of)
     winner = shown(top)
-    if misfit:
+    if misfit:  # the problem lets `judge_value` trust the winner once a shape fits it
+        candidates = tuple(dataclasses.replace(c, problem=shape_problem(shapes))
+                           for c in candidates)
         return Vote(VariableValue("", 0.0, None, True, winner.text, candidates), support, of)
     section = winner.section if winner.section >= 0 else None
     return Vote(VariableValue(winner.text, mean(r.confidence for r in top), section, False, "",
@@ -372,7 +377,9 @@ def vote(template: Template, page_values: Sequence[Mapping[str, VariableValue]])
     text for are left out."""
     result = {}
     for variable in template.variables:
-        values = [pv[variable.key] for pv in page_values if variable.key in pv]
+        # judged by the shapes as they are now: shapes are not in the revision (section 5.2)
+        values = [judge_value(template, variable, pv[variable.key], flag_misfits=False)
+                  for pv in page_values if variable.key in pv]
         outcome = _vote_variable(template, values, variable.strip_suffixes, variable.shapes)
         if outcome is not None:
             result[variable.key] = outcome

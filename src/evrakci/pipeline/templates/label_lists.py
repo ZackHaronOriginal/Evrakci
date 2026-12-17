@@ -205,6 +205,18 @@ class TemplateMap(dict):
 
     __copy__ = copy
 
+    def with_(self, changes: Mapping) -> TemplateMap:
+        """A copy with `changes` (id -> template) put in; the lists are kept."""
+        return TemplateMap({**self, **changes}, self.lists)
+
+
+def with_templates(templates, changes: Mapping):
+    """`templates` with `changes` put in, keeping the label lists a TemplateMap carries.
+    Use this, never `{**templates, ...}`, wherever a map is rebuilt for revision checks."""
+    if isinstance(templates, TemplateMap):
+        return templates.with_(changes)
+    return {**templates, **changes}
+
 
 def lists_of(templates) -> LabelListStore | None:
     """The shared label lists a template mapping carries (None for a plain dict)."""

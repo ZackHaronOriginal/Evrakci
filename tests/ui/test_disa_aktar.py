@@ -1303,3 +1303,31 @@ def test_a_failed_save_in_ayarlar_is_said_on_the_export_page(qtbot, tmp_path, mo
     assert dialog.export_note.text() == "Ayar kaydedilemedi: disk dolu"
     assert not dialog.export_note.isHidden()
     assert dialog.retention_note.text() == note
+
+
+def test_pattern_override_keeps_the_label_lists_so_nothing_looks_stale(qtbot, tmp_path):
+    from evrakci.pipeline.templates.label_lists import TemplateMap
+    from evrakci.pipeline.templates.model import Anchor, template_revision
+
+    store, templates, ctl, template = _job(tmp_path)
+    lists = templates.label_lists()
+    lists.create("Ortak", "", ["Firma"])
+    template.add_section("Firma", Section(
+        1, (0, 0, 210, 297), anchor=Anchor([], "Ortak", (1.0, -1.0, 80.0, 6.0))))
+    templates.save(template)
+    revision = template_revision(template, lists)
+    for doc in ctl.documents():
+        values = {v.key: VariableValue("x", 0.95, 0, False) for v in template.variables}
+        record_values(ctl.job, doc, template.id, values, revision)
+    screen = DisaAktarScreen(
+        lambda: ctl, lambda: TemplateMap({t.id: t for t in templates.list()}, lists),
+        settings_path=tmp_path / "ayar.json")
+    qtbot.addWidget(screen)
+    screen.folder.setText(str(tmp_path / "out"))
+    screen.pattern.setText("{Firma}")
+    screen.side.pattern_committed.emit("{Firma}")  # an override: the map is rebuilt
+    assert screen._items and not any(
+        "şablon değişti" in c for item in screen._items for c in item.checks)
+    screen.pattern.setText("{Firma")  # an unmatched brace: planned with the templates' own
+    screen.side.pattern_committed.emit("{Firma")
+    assert not any("şablon değişti" in c for item in screen._items for c in item.checks)

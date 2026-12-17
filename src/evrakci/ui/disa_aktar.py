@@ -57,6 +57,7 @@ from evrakci.pipeline.settings import (
     load_settings,
     save_settings,
 )
+from evrakci.pipeline.templates.label_lists import with_templates
 from evrakci.pipeline.templates.model import Template
 from evrakci.ui import disa_aktar_print as print_view
 from evrakci.ui import refusals, theme
@@ -474,8 +475,8 @@ class DisaAktarScreen(QWidget):
         override = self._overrides.get(job.id, "")
         if not override:
             return templates
-        return {**templates, **{i: dataclasses.replace(templates[i], filename_pattern=override)
-                                for i in used}}
+        return with_templates(templates, {
+            i: dataclasses.replace(templates[i], filename_pattern=override) for i in used})
 
     def _plan(self, controller: JobController | None) -> None:
         self._items, self._rows = [], []
@@ -501,7 +502,7 @@ class DisaAktarScreen(QWidget):
         problem = pattern_problem(override, known) if override else ("", [])
         # an unmatched brace would make plan_export raise: plan with the templates' own
         # patterns and let the Engel row (findings) say what is wrong
-        effective = (dict(templates) if problem[0] == "brace"
+        effective = (templates if problem[0] == "brace"
                      else self._effective(job, templates, used))
         self._items = self._plan_items(job, effective)
         self._rows = file_rows(job, self._items)

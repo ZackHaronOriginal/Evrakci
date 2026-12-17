@@ -7,7 +7,6 @@ given); `propose_groups` and `vote` work on `Job.page_values` alone.
 from __future__ import annotations
 
 import dataclasses
-import unicodedata
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -19,8 +18,8 @@ from PIL import Image
 from evrakci.pipeline.cuts import Document, compute_documents, cut_kinds
 from evrakci.pipeline.job import GroupMark, Job
 from evrakci.pipeline.ocr.engine import EngineUnavailable, OcrEngine
-from evrakci.pipeline.ocr.metrics import edit_ops
-from evrakci.pipeline.templates.model import Template, template_revision, turkish_upper
+from evrakci.pipeline.templates.keys import compare_key, distance
+from evrakci.pipeline.templates.model import Template, template_revision
 from evrakci.pipeline.templates.read import read_document
 from evrakci.pipeline.templates.values import SectionReading, VariableValue, strip_suffix
 
@@ -38,19 +37,6 @@ __all__ = [
     "read_pages",
     "vote",
 ]
-
-
-def compare_key(text: str, equivalents: Sequence[tuple[str, str]]) -> str:
-    """What two readings are compared by: NFC, Turkish upper case, equivalents applied
-    (longest find first), then only letters and digits."""
-    upper = turkish_upper(unicodedata.normalize("NFC", text))
-    for find, replace in sorted(equivalents, key=lambda pair: -len(pair[0])):
-        upper = upper.replace(turkish_upper(find), turkish_upper(replace))
-    return "".join(c for c in upper if c.isalnum())
-
-
-def distance(a: str, b: str) -> int:
-    return sum(1 for kind, _, _ in edit_ops(a, b) if kind != "eq")
 
 
 @dataclass(frozen=True)

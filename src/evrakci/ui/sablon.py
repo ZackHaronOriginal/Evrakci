@@ -14,6 +14,7 @@ after each change, and the box's reading with its confidence is shown in the ins
 
 from __future__ import annotations
 
+import dataclasses
 from collections.abc import Callable
 from datetime import datetime
 
@@ -632,7 +633,7 @@ class SablonScreen(LiveReads, Syncing, WeakExamples, TemplateFiles, QWidget):
         def change(t: Template) -> None:
             sections = t.variable(name).sections
             old = sections[index]
-            sections[index] = Section(page, old.box_mm, old.example)
+            sections[index] = dataclasses.replace(old, page=page)
 
         if self._edit("Kutunun sayfası", change):
             count = self._page_count()
@@ -885,7 +886,7 @@ class SablonScreen(LiveReads, Syncing, WeakExamples, TemplateFiles, QWidget):
         def change(t: Template) -> None:
             sections = t.variable(name).sections
             old = sections[index]
-            sections[index] = Section(old.page, box, old.example)
+            sections[index] = dataclasses.replace(old, box_mm=box)
 
         try:
             old = self.template.variable(name).sections[index].box_mm
@@ -907,7 +908,7 @@ class SablonScreen(LiveReads, Syncing, WeakExamples, TemplateFiles, QWidget):
         width, height = self.canvas.page_mm() if self.canvas.has_page() else (1e9, 1e9)
         dx = max(0.0, min(COPY_OFFSET_MM, width - x1))
         dy = max(0.0, min(COPY_OFFSET_MM, height - y1))
-        copy = Section(old.page, (x0 + dx, y0 + dy, x1 + dx, y1 + dy), old.example)
+        copy = dataclasses.replace(old, box_mm=(x0 + dx, y0 + dy, x1 + dx, y1 + dy))
         position = len(self.template.variable(name).sections)
         if self._edit("Kutuyu çoğalt", lambda t: t.add_section(name, copy)):
             self.select_section(name, position)

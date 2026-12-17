@@ -3,6 +3,7 @@ import json
 import pytest
 
 from evrakci.pipeline.templates.model import (
+    Anchor,
     SavedFilter,
     Section,
     Template,
@@ -196,3 +197,102 @@ def test_saved_filter_names_are_unique_by_casefold():
         t.rename_saved_filter("Çiftler", "TEKLER")
     t.rename_saved_filter("Tekler", "TEKLER")  # its own name in another case is no clash
     assert [f.name for f in t.saved_filters] == ["TEKLER", "Çiftler"]
+
+
+# --- label sections (anchor) -------------------------------------------------------------
+
+
+def labelled(**anchor_args) -> Template:
+    t = sample()
+    for number, variable in enumerate(t.variables):
+        variable.key = f"k{number}"
+    args = {"labels": ["Ünvanı"], "shared": None, "range_mm": (1.0, -1.0, 80.0, 6.0)}
+    args.update(anchor_args)
+    t.add_section("Kayıt No", Section(1, (0.0, 0.0, 210.0, 297.0), None, Anchor(**args)))
+    return t
+
+
+def test_plain_template_output_and_revision_are_unchanged():
+    t = Template(id="t1", name="Örnek")
+    t.add_variable("Ünvan", key="k1")
+    t.add_section("Ünvan", Section(1, (20.0, 30.0, 150.0, 40.0), "a.pdf"))
+    data = template_to_dict(t)
+    assert data["version"] == 1
+    assert data["variables"][0]["sections"] == [
+        {"page": 1, "box_mm": [20.0, 30.0, 150.0, 40.0], "example": "a.pdf"}]
+    assert template_revision(t) == template_revision(template_from_dict(data))
+
+
+def test_anchor_round_trips_and_writes_version_2():
+    t = labelled(labels=["Ünvanı", "Şube ünvanı"], shared="Ünvan", strip=True, gap_mm=6.0)
+    t.variable("Kayıt No").sections[-1] = Section(
+        1, (0.0, 0.0, 210.0, 297.0), None,
+        Anchor(["Ünvanı", "Şube ünvanı"], "Ünvan", (1.0, -1.0, 80.0, 6.0), True, 6.0), True)
+    data = json.loads(json.dumps(template_to_dict(t)))
+    assert data["version"] == 2
+    assert template_from_dict(data) == t
+    section = template_from_dict(data).variable("Kayıt No").sections[-1]
+    assert section.anchor.shared == "Ünvan" and section.sensitive
+
+
+def test_default_anchor_fields_are_not_written():
+    data = template_to_dict(labelled())
+    anchor = data["variables"][1]["sections"][-1]["anchor"]
+    assert anchor == {"labels": ["Ünvanı"], "range_mm": [1.0, -1.0, 80.0, 6.0]}
+    assert "sensitive" not in data["variables"][1]["sections"][-1]
+
+
+def test_loader_refuses_a_newer_version_with_the_exact_message():
+    data = template_to_dict(sample())
+    data["version"] = 3
+    with pytest.raises(TemplateError) as error:
+        template_from_dict(data)
+    assert str(error.value) == "Bu şablon daha yeni bir Evrakçı ile yapılmış."
+    for bad in (0, "2", 1.5, True):
+        with pytest.raises(TemplateError):
+            template_from_dict({**data, "version": bad})
+
+
+def test_anchor_validation():
+    bad = [
+        {"labels": [], "shared": None},
+        {"labels": [""]},
+        {"labels": [3]},
+        {"range_mm": (5.0, 0.0, 5.0, 6.0)},
+        {"range_mm": (1.0, 6.0, 80.0, 6.0)},
+        {"range_mm": (1.0, 0.0, 80.0)},
+        {"gap_mm": 0},
+        {"gap_mm": -2.0},
+        {"gap_mm": float("nan")},
+        {"strip": "evet"},
+    ]
+    for args in bad:
+        with pytest.raises(TemplateError):
+            Anchor(**{"labels": ["A"], "shared": None, "range_mm": (1.0, -1.0, 80.0, 6.0),
+                      **args})
+    Anchor([], "Ortak", (1.0, -1.0, 80.0, 6.0))  # a shared list alone is enough
+
+
+def test_a_strip_below_the_label_is_refused():
+    with pytest.raises(TemplateError, match="Şerit"):
+        Anchor(["A"], None, (-20.0, 5.0, 150.0, 17.0), strip=True)
+    Anchor(["A"], None, (-20.0, 5.0, 150.0, 17.0))  # fine without a strip
+    Anchor(["A"], None, (1.0, -1.0, 80.0, 6.0), strip=True)
+
+
+def test_sensitive_needs_an_anchor():
+    with pytest.raises(TemplateError):
+        Section(1, (0.0, 0.0, 10.0, 10.0), None, None, True)
+
+
+def test_revision_follows_the_anchor_but_not_sensitive():
+    base = template_revision(labelled())
+    assert base != template_revision(sample())
+    for change in ({"labels": ["Ünvanı", "Firma"]}, {"shared": "Ünvan"},
+                   {"range_mm": (1.0, -1.0, 90.0, 6.0)}, {"strip": True}, {"gap_mm": 5.0}):
+        assert template_revision(labelled(**change)) != base, change
+    t = labelled()
+    section = t.variable("Kayıt No").sections[-1]
+    t.variable("Kayıt No").sections[-1] = Section(
+        section.page, section.box_mm, section.example, section.anchor, True)
+    assert template_revision(t) == base

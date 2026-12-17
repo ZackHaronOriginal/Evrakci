@@ -1,0 +1,204 @@
+import pytest
+from PIL import Image, ImageDraw
+
+from evrakci.pipeline.ocr.engine import Word
+from evrakci.pipeline.templates.locate import (
+    QUICK_BELOW,
+    QUICK_RIGHT,
+    LabelMatch,
+    find_label,
+    strip_region,
+    text_lines,
+    value_region,
+)
+from evrakci.pipeline.templates.model import Anchor
+
+DPI = 300
+MM = DPI / 25.4
+H = 40  # word height in pixels
+
+
+def word(text, x, y, w=None):
+    w = w or 20 * len(text)
+    return Word(text, (x, y, x + w, y + H), 0.9)
+
+
+def row(texts, x, y):
+    """Words side by side on one line."""
+    out = []
+    for text in texts.split():
+        w = word(text, x, y)
+        out.append(w)
+        x = w.box[2] + 15
+    return out
+
+
+def lines(*rows):
+    return text_lines([w for r in rows for w in r])
+
+
+def test_lines_group_by_height_and_sort():
+    ls = lines(row("b c", 300, 100), row("a", 50, 104), row("z", 50, 400))
+    assert [[w.text for w in line.words] for line in ls] == [["a", "b", "c"], ["z"]]
+
+
+def test_reading_order_beats_a_longer_variant_lower_on_the_page():
+    """The trial's footer: the real label is high, a footer sentence contains a longer variant."""
+    ls = lines(row("Ünvanı: Yıldız Tekstil", 100, 300),
+               row("Ticaret ünvanı değişikliği halinde odaya bildirilir", 100, 3000))
+    match = find_label(ls, ["Ticaret Ünvanı", "Ünvanı"])
+    assert match.box[1] == 300 and match.box[0] == 100
+    assert match.count == 2
+
+
+def test_a_longer_variant_wins_at_the_same_spot():
+    ls = lines(row("Ticaret Ünvanı: X", 100, 300))
+    match = find_label(ls, ["Ünvanı", "Ticaret Ünvanı"])
+    assert match.box[0] == 100 and match.count == 1  # the two phrases are one place
+
+
+def test_same_line_leftmost_wins():
+    ls = lines(row("Adı", 800, 300), row("Adı", 100, 302))
+    assert find_label(ls, ["Adı"]).box[0] == 100
+
+
+def test_case_punctuation_and_edits():
+    for text in ("UNVANI", "Ünvanı:", "ünvanı", "Ünvani"):
+        assert find_label(lines(row(text, 100, 100)), ["Ünvanı"]) is not None, text
+    exact = find_label(lines(row("Ünvanı:", 100, 100)), ["Ünvanı"])
+    assert exact.edits == 0
+    assert find_label(lines(row("Ünvani", 100, 100)), ["Ünvanı"]).edits == 1
+
+
+def test_two_edits_off_a_six_letter_label_do_not_match():
+    assert find_label(lines(row("Unvani", 100, 100)), ["Ünvanı"]) is None  # U/Ü and i/ı
+    assert find_label(lines(row("Ünyoni", 100, 100)), ["Ünvanı"]) is None
+
+
+def test_a_long_label_allows_more_edits():
+    label = "Ticaret Sicil Numarası"  # 20 letters: 3 edits
+    assert find_label(lines(row("Ticaret Sicil Numarasi", 100, 100)), [label]).edits == 1
+    assert find_label(lines(row("Ticaret Sicll Nunarasi", 100, 100)), [label]).edits == 3
+    assert find_label(lines(row("Tjcaret Sicll Nunarasl", 100, 100)), [label]) is None
+
+
+def test_multi_word_label_and_no_match():
+    ls = lines(row("İŞYERİ ADRESİ Atatürk Cad.", 100, 100))
+    assert find_label(ls, ["İşyeri Adresi"]).box == (100, 100, ls[0].words[1].box[2], 100 + H)
+    assert find_label(ls, ["Telefon"]) is None
+    assert find_label(ls, []) is None
+
+
+def test_search_area_limits_the_words():
+    ls = lines(row("Ünvanı", 100, 100), row("Ünvanı", 100, 2000))
+    low = find_label(ls, ["Ünvanı"], (0, 1000, 2480, 3000))
+    assert low.box[1] == 2000
+    assert find_label(ls, ["Ünvanı"], (0, 1000, 50, 3000)) is None
+
+
+def test_count_counts_distinct_places():
+    ls = lines(row("Ünvanı", 100, 100), row("Ünvanı", 100, 600), row("Ünvanı", 900, 600))
+    assert find_label(ls, ["Ünvanı", "Ünvanı:"]).count == 3
+
+
+def test_quick_fills():
+    assert QUICK_RIGHT(4.0) == (1.0, -1.0, 80.0, 5.0)
+    assert QUICK_BELOW(4.0, 22.0, 150.0) == (-22.0, 4.0, 150.0, 16.0)
+
+
+def match_at(box):
+    return LabelMatch(box, 0, 1)
+
+
+def anchor(range_mm, **kw):
+    return Anchor(["A"], None, range_mm, **kw)
+
+
+def test_value_region_follows_the_range_and_is_clipped():
+    m = match_at((300, 400, 600, 440))
+    region = value_region(m, anchor((10.0, -1.0, 50.0, 6.0)), (2480, 3508))
+    assert region == (600 + round(10 / 25.4 * DPI), 400 - round(1 / 25.4 * DPI),
+                      600 + round(50 / 25.4 * DPI), 400 + round(6 / 25.4 * DPI))
+    clipped = value_region(m, anchor((10.0, -100.0, 500.0, 6.0)), (1000, 3508))
+    assert clipped[1] == 0 and clipped[2] == 1000
+    assert value_region(m, anchor((300.0, 0.0, 400.0, 6.0)), (1000, 3508)) is None
+
+
+def test_below_range_starts_left_of_the_label():
+    m = match_at((300, 400, 600, 440))
+    left = round(22 / 25.4 * DPI)
+    region = value_region(m, anchor((-22.0, 4.0, 100.0, 16.0)), (2480, 3508))
+    assert region[0] == 600 - left and region[1] == 400 + round(4 / 25.4 * DPI)
+
+
+def page(w=2480, h=3508):
+    img = Image.new("L", (w, h), 255)
+    return img, ImageDraw.Draw(img)
+
+
+def test_right_hand_range_stops_at_the_first_8_mm_gap():
+    img, d = page()
+    d.rectangle((650, 410, 900, 430), fill=0)  # the value
+    d.rectangle((1000, 410, 1200, 430), fill=0)  # 100 px = 8.5 mm away: a second column
+    m = match_at((300, 400, 600, 440))
+    region = value_region(m, anchor((1.0, -1.0, 80.0, 6.0)), img.size, DPI, img)
+    assert region[2] == 901
+    # a 6 mm gap (71 px) does not stop it
+    img2, d2 = page()
+    d2.rectangle((650, 410, 900, 430), fill=0)
+    d2.rectangle((970, 410, 1200, 430), fill=0)
+    region2 = value_region(m, anchor((1.0, -1.0, 80.0, 6.0)), img2.size, DPI, img2)
+    assert region2[2] > 1200
+    # a smaller gap_mm stops it
+    region3 = value_region(m, anchor((1.0, -1.0, 80.0, 6.0), gap_mm=5.0), img2.size, DPI, img2)
+    assert region3[2] <= 901
+
+
+def test_gap_rule_does_not_apply_below_and_ink_is_needed_first():
+    img, d = page()
+    d.rectangle((300, 500, 400, 520), fill=0)
+    d.rectangle((900, 500, 1000, 520), fill=0)
+    m = match_at((300, 400, 600, 440))
+    below = value_region(m, anchor((-22.0, 4.0, 100.0, 16.0)), img.size, DPI, img)
+    assert below[2] == 600 + round(100 / 25.4 * DPI)
+    blank = value_region(m, anchor((1.0, -1.0, 80.0, 6.0)), img.size, DPI, img)  # no image
+    assert blank[2] == 600 + round(80 / 25.4 * DPI)
+    empty, _ = page()
+    nothing = value_region(m, anchor((1.0, -1.0, 80.0, 6.0)), empty.size, DPI, empty)
+    assert nothing == blank
+
+
+def test_strip_height_follows_the_measured_line():
+    img, d = page()
+    d.rectangle((300, 400, 600, 440), fill=0)  # label
+    d.rectangle((650, 412, 1100, 436), fill=0)  # value line, 24 px tall
+    m = match_at((300, 400, 600, 440))
+    region = value_region(m, anchor((1.0, -1.0, 80.0, 6.0)), img.size)
+    box = strip_region(img, m, region, round(8 / 25.4 * DPI))
+    assert box[1] == 412 - 2 and box[3] == 436 + 1 + 2
+    assert box[0] == region[0] and 1100 <= box[2] <= 1105
+
+
+def test_strip_stops_at_the_gap_and_at_the_range_end():
+    img, d = page()
+    d.rectangle((650, 412, 900, 436), fill=0)
+    d.rectangle((1100, 412, 1300, 436), fill=0)  # past an 8 mm gap
+    m = match_at((300, 400, 600, 440))
+    region = value_region(m, anchor((1.0, -1.0, 80.0, 6.0)), img.size)
+    assert strip_region(img, m, region, 95)[2] <= 905
+    far = value_region(m, anchor((1.0, -1.0, 20.0, 6.0)), img.size)
+    assert far[2] < 900 and strip_region(img, m, far, 95)[2] == far[2]
+
+
+def test_strip_on_a_blank_line_keeps_the_band():
+    img, _ = page()
+    m = match_at((300, 400, 600, 440))
+    region = value_region(m, anchor((1.0, -1.0, 80.0, 6.0)), img.size)
+    box = strip_region(img, m, region, 95)
+    assert box[0] == region[0] and box[2] == region[2] and box[1] < 400 < 440 < box[3]
+
+
+@pytest.mark.parametrize("text", ["Ünvanı", "ÜNVANI:"])
+def test_match_box_is_the_phrase_box(text):
+    ls = lines(row(text, 120, 250))
+    assert find_label(ls, ["Ünvanı"]).box[:2] == (120, 250)

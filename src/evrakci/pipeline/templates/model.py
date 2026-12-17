@@ -14,7 +14,9 @@ import uuid
 from dataclasses import dataclass, field
 
 TEMPLATE_FORMAT = "evrakci-sablon"
-TEMPLATE_FORMAT_VERSION = 1
+TEMPLATE_FORMAT_VERSION = 1  # written when no section has an anchor
+TEMPLATE_FORMAT_VERSION_LABELS = 2  # written when some section has an anchor
+DEFAULT_GAP_MM = 8.0
 DEFAULT_MIN_CONFIDENCE = 0.70
 MAX_SAVED_FILTERS = 20
 DEFAULT_GROUP_TOLERANCE = 1
@@ -63,14 +65,100 @@ def pattern_names(pattern: str) -> list[str]:
 
 
 @dataclass(frozen=True)
+class Anchor:
+    """A label section's placement: find one of `labels` (plus the shared list named `shared`)
+    inside the section's search area, then read `range_mm` measured from the label (x from its
+    right edge, y from the top of its line; negative values allowed)."""
+
+    labels: list[str]
+    shared: str | None
+    range_mm: tuple[float, float, float, float]
+    strip: bool = False  # read only a pixel strip along the label's line
+    gap_mm: float = DEFAULT_GAP_MM  # a blank run wider than this ends the value
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.labels, (list, tuple)):
+            raise TemplateError("Etiketler bir liste olmalı.")
+        labels = []
+        for label in self.labels:
+            if not isinstance(label, str):
+                raise TemplateError(f"Etiket metin olmalı: {label!r}")
+            cleaned = _nfc(label).strip()
+            if not cleaned:
+                raise TemplateError("Etiket boş olamaz.")
+            if _has_hidden_characters(cleaned):
+                raise TemplateError(
+                    "Etikette görünmeyen veya özel karakter var. Etiketi yeniden yazın.")
+            labels.append(cleaned)
+        if self.shared is not None:
+            if not isinstance(self.shared, str) or not self.shared.strip():
+                raise TemplateError("Ortak etiket listesinin adı boş olamaz.")
+            object.__setattr__(self, "shared", _nfc(self.shared).strip())
+        if not labels and self.shared is None:
+            raise TemplateError("Etiket bölümünde en az bir etiket ya da ortak liste olmalı.")
+        object.__setattr__(self, "labels", labels)
+        rng = self.range_mm
+        if (
+            not isinstance(rng, (tuple, list)) or len(rng) != 4
+            or any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in rng)
+            or not all(math.isfinite(v) for v in rng)
+            or not (rng[0] < rng[2] and rng[1] < rng[3])
+        ):
+            raise TemplateError(f"Geçersiz değer aralığı: {rng!r}")
+        object.__setattr__(self, "range_mm", tuple(rng))
+        if not isinstance(self.strip, bool):
+            raise TemplateError("Şerit true veya false olmalı.")
+        if (
+            isinstance(self.gap_mm, bool) or not isinstance(self.gap_mm, (int, float))
+            or not math.isfinite(self.gap_mm) or self.gap_mm <= 0
+        ):
+            raise TemplateError("Boşluk sınırı sıfırdan büyük bir sayı olmalı.")
+        if self.strip and rng[0] < 0 and rng[1] > 0:
+            raise TemplateError(
+                "Şerit etiketin satırı boyunca okur: aralık etiketin altında olmamalı.")
+
+    def to_dict(self) -> dict:
+        data: dict = {"labels": list(self.labels)}
+        if self.shared is not None:
+            data["shared"] = self.shared
+        data["range_mm"] = list(self.range_mm)
+        if self.strip:
+            data["strip"] = True
+        if self.gap_mm != DEFAULT_GAP_MM:
+            data["gap_mm"] = self.gap_mm
+        return data
+
+    @classmethod
+    def from_dict(cls, data: object) -> Anchor:
+        if not isinstance(data, dict):
+            raise TemplateError("Şablon dosyası bozuk: etiket ayarı bir nesne olmalı.")
+        labels = data.get("labels", [])
+        if not isinstance(labels, list):
+            raise TemplateError("Şablon dosyası bozuk: etiketler bir liste olmalı.")
+        rng = data["range_mm"]
+        if not isinstance(rng, list):
+            raise TemplateError(f"Geçersiz değer aralığı: {rng!r}")
+        return cls(labels, data.get("shared"), tuple(rng), data.get("strip", False),
+                   data.get("gap_mm", DEFAULT_GAP_MM))
+
+
+@dataclass(frozen=True)
 class Section:
     """Where to read a variable: a page of the document and a box in millimetres."""
 
     page: int  # 1, 2, ... from the first page; -1 is the last page
     box_mm: tuple[float, float, float, float]  # x0, y0, x1, y1 from the top-left
     example: str | None = None  # the example document it was drawn on
+    anchor: Anchor | None = None  # a label section: box_mm is then the label's search area
+    sensitive: bool = False  # label section only: its area is kept out of the text layer
 
     def __post_init__(self) -> None:
+        if self.anchor is not None and not isinstance(self.anchor, Anchor):
+            raise TemplateError(f"Geçersiz etiket ayarı: {self.anchor!r}")
+        if not isinstance(self.sensitive, bool):
+            raise TemplateError("Hassas alan true veya false olmalı.")
+        if self.sensitive and self.anchor is None:
+            raise TemplateError("Hassas alan yalnızca etiket bölümünde işaretlenebilir.")
         if not isinstance(self.page, int) or isinstance(self.page, bool):
             raise TemplateError(f"Sayfa bir tam sayı olmalı: {self.page!r}")
         if self.page == 0:
@@ -334,6 +422,18 @@ class Template:
         self.min_confidence = value
 
 
+def _section_content(section: Section) -> list:
+    """What a section contributes to the revision. A box section stays as it always was; the
+    anchor is added only when there is one. `sensitive` changes nothing that is read."""
+    content = [section.page, list(section.box_mm)]
+    anchor = section.anchor
+    if anchor is not None:
+        # Resolved contents of the shared list are added later; its name is included for now.
+        content.append([list(anchor.labels), anchor.shared, list(anchor.range_mm),
+                        anchor.strip, float(anchor.gap_mm)])
+    return content
+
+
 def template_revision(template: Template) -> str:
     """Changes whenever what is read changes: boxes, pages, their order, the threshold,
     the suffix list and which variables use it.
@@ -342,7 +442,7 @@ def template_revision(template: Template) -> str:
     """
     content = [
         template.min_confidence,
-        [[v.key, [[s.page, list(s.box_mm)] for s in v.sections]] for v in template.variables],
+        [[v.key, [_section_content(s) for s in v.sections]] for v in template.variables],
     ]
     if template.strip_suffixes:  # unused, the revision stays as it was
         content.append([list(template.strip_suffixes),
@@ -350,10 +450,20 @@ def template_revision(template: Template) -> str:
     return hashlib.sha1(json.dumps(content).encode("utf-8")).hexdigest()[:12]
 
 
+def _section_to_dict(section: Section) -> dict:
+    data = {"page": section.page, "box_mm": list(section.box_mm), "example": section.example}
+    if section.anchor is not None:
+        data["anchor"] = section.anchor.to_dict()
+    if section.sensitive:
+        data["sensitive"] = True
+    return data
+
+
 def template_to_dict(template: Template) -> dict:
+    labelled = any(s.anchor is not None for v in template.variables for s in v.sections)
     data = {
         "format": TEMPLATE_FORMAT,
-        "version": TEMPLATE_FORMAT_VERSION,
+        "version": TEMPLATE_FORMAT_VERSION_LABELS if labelled else TEMPLATE_FORMAT_VERSION,
         "id": template.id,
         "name": template.name,
         "filename_pattern": template.filename_pattern,
@@ -368,10 +478,7 @@ def template_to_dict(template: Template) -> dict:
                 **({"group_key": True} if v.group_key else {}),
                 **({"shapes": list(v.shapes)} if v.shapes else {}),
                 **({"strip_suffixes": True} if v.strip_suffixes else {}),
-                "sections": [
-                    {"page": s.page, "box_mm": list(s.box_mm), "example": s.example}
-                    for s in v.sections
-                ],
+                "sections": [_section_to_dict(s) for s in v.sections],
             }
             for v in template.variables
         ],
@@ -390,8 +497,10 @@ def template_from_dict(data: dict) -> Template:
         raise TemplateError("Bu dosya bir Evrakçı şablonu değil.")
     version = data.get("version")
     if (data.get("format") != TEMPLATE_FORMAT or isinstance(version, bool)
-            or version != TEMPLATE_FORMAT_VERSION):
+            or not isinstance(version, int) or version < TEMPLATE_FORMAT_VERSION):
         raise TemplateError("Bu dosya bir Evrakçı şablonu değil veya sürümü desteklenmiyor.")
+    if version > TEMPLATE_FORMAT_VERSION_LABELS:
+        raise TemplateError("Bu şablon daha yeni bir Evrakçı ile yapılmış.")
     def text(value, what: str) -> str:
         if not isinstance(value, str):
             raise TemplateError(f"Şablon dosyası bozuk: {what} metin olmalı.")
@@ -439,7 +548,11 @@ def template_from_dict(data: dict) -> Template:
                 box = s["box_mm"]
                 if not isinstance(box, list):
                     raise TemplateError(f"Geçersiz kutu: {box!r}")
-                variable.sections.append(Section(s["page"], tuple(box), s.get("example")))
+                anchor = s.get("anchor")
+                variable.sections.append(Section(
+                    s["page"], tuple(box), s.get("example"),
+                    Anchor.from_dict(anchor) if anchor is not None else None,
+                    s.get("sensitive", False)))
         if len({v.key for v in template.variables}) != len(template.variables):
             raise TemplateError("Şablonda aynı anahtarlı iki değişken var.")
         template.set_pattern(data.get("filename_pattern", ""))

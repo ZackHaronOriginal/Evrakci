@@ -1,0 +1,216 @@
+"""Finding a label on a page and placing the value region (or strip) from it.
+
+Works on OCR words and, for the blank-gap rule and strips, on the page image. No OCR engine
+is called here and nothing knows any field or label text: the labels come from the template.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+import numpy as np
+from PIL import Image
+
+from evrakci.pipeline.ocr.engine import Word
+from evrakci.pipeline.render import DPI
+from evrakci.pipeline.templates.keys import compare_key, distance
+from evrakci.pipeline.templates.model import Anchor
+
+Box = tuple[int, int, int, int]
+
+PHRASE_WORDS = 4  # a label is looked for as 1 to this many consecutive words on one line
+INK_LEVEL = 128  # grey below this is ink when the page is binarised
+STRIP_WIDEN = 0.15  # the strip's search band is the label widened by this share of its height
+STRIP_ROW_INK = 0.05  # a row belongs to the text line when this share of its width is ink
+STRIP_PAD_PX = 2
+
+
+def QUICK_RIGHT(line_h_mm: float) -> tuple[float, float, float, float]:  # noqa: N802
+    """Sağında: the rest of the label's line, 80 mm long."""
+    return (1.0, -1.0, 80.0, line_h_mm + 1.0)
+
+
+def QUICK_BELOW(  # noqa: N802
+    line_h_mm: float, label_w_mm: float, right_edge_mm: float
+) -> tuple[float, float, float, float]:
+    """Altında: the line under the label. `right_edge_mm` is the search area's right edge
+    measured from the label's right edge."""
+    return (-label_w_mm, line_h_mm, right_edge_mm, line_h_mm + 12.0)
+
+
+@dataclass(frozen=True)
+class Line:
+    words: tuple[Word, ...]  # left to right
+    box: Box
+
+    @property
+    def center_y(self) -> float:
+        return (self.box[1] + self.box[3]) / 2
+
+
+@dataclass(frozen=True)
+class LabelMatch:
+    box: Box  # the matched words, in pixels
+    edits: int  # how far the phrase was from the label (0 = exact)
+    count: int  # distinct places where a label matched (more than 1: it repeats)
+
+    @property
+    def line_height(self) -> int:
+        return self.box[3] - self.box[1]
+
+
+def _union(boxes: Sequence[Box]) -> Box:
+    return (min(b[0] for b in boxes), min(b[1] for b in boxes),
+            max(b[2] for b in boxes), max(b[3] for b in boxes))
+
+
+def text_lines(words: Sequence[Word]) -> list[Line]:
+    """Group words into lines (vertical centres within half a word height), top to bottom."""
+    ordered = sorted(words, key=lambda w: ((w.box[1] + w.box[3]) / 2, w.box[0]))
+    groups: list[dict] = []
+    for word in ordered:
+        cy, h = (word.box[1] + word.box[3]) / 2, word.box[3] - word.box[1]
+        for group in groups:
+            if abs(group["cy"] - cy) < max(h, group["h"]) / 2:
+                group["words"].append(word)
+                break
+        else:
+            groups.append({"cy": cy, "h": h, "words": [word]})
+    lines = []
+    for group in groups:
+        group["words"].sort(key=lambda w: w.box[0])
+        lines.append(Line(tuple(group["words"]), _union([w.box for w in group["words"]])))
+    lines.sort(key=lambda line: line.center_y)
+    return lines
+
+
+def _inside(box: Box, area: Box | None) -> bool:
+    if area is None:
+        return True
+    cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+    return area[0] <= cx <= area[2] and area[1] <= cy <= area[3]
+
+
+def _overlap(a: Box, b: Box) -> bool:
+    return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
+
+
+def find_label(
+    lines: Sequence[Line],
+    variants: Sequence[str],
+    search_px: Box | None = None,
+    equivalents: Sequence[tuple[str, str]] = (),
+) -> LabelMatch | None:
+    """The label closest to the top-left of the search area, in reading order.
+
+    Every variant is searched; the match on the topmost line wins, then the leftmost on that
+    line. A longer variant only wins over a shorter one at the same spot. `search_px` is the
+    search area in pixels (None: the whole page); only words whose centre lies inside it count.
+    A phrase matches within `max(1, len(label key) // 6)` edits.
+    """
+    candidates: list[tuple[int, int, int, int, int, Box]] = []
+    for variant in variants:
+        key = compare_key(variant, equivalents)
+        if not key:
+            continue
+        allow = max(1, len(key) // 6)
+        for line_index, line in enumerate(lines):
+            words = [w for w in line.words if _inside(w.box, search_px)]
+            for start in range(len(words)):
+                for n in range(1, PHRASE_WORDS + 1):
+                    phrase = words[start:start + n]
+                    if len(phrase) < n:
+                        break
+                    phrase_key = compare_key(" ".join(w.text for w in phrase), equivalents)
+                    if abs(len(phrase_key) - len(key)) > allow:
+                        continue
+                    edits = distance(phrase_key, key)
+                    if edits <= allow:
+                        box = _union([w.box for w in phrase])
+                        candidates.append((line_index, box[0], -len(key), edits, n, box))
+    if not candidates:
+        return None
+    candidates.sort()
+    best = candidates[0]
+    places: list[Box] = []
+    for *_, box in candidates:
+        if not any(_overlap(box, seen) for seen in places):
+            places.append(box)
+    return LabelMatch(best[5], best[3], len(places))
+
+
+def _mm(value: float, dpi: int) -> int:
+    return round(value / 25.4 * dpi)
+
+
+def _clip(box: tuple[int, int, int, int], size: tuple[int, int]) -> Box | None:
+    x0, y0, x1, y1 = max(0, box[0]), max(0, box[1]), min(size[0], box[2]), min(size[1], box[3])
+    if x0 >= x1 or y0 >= y1:
+        return None
+    return x0, y0, x1, y1
+
+
+def _ink(gray: Image.Image, box: Box) -> np.ndarray:
+    """Binarised crop: True where there is ink."""
+    return np.asarray(gray.convert("L").crop(box)) < INK_LEVEL
+
+
+def _first_wide_gap(columns: np.ndarray, gap_px: int) -> int | None:
+    """Index where the first run of blank columns wider than `gap_px` begins, after ink was
+    seen; None when there is no such run."""
+    seen, run_start = False, 0
+    for x, inked in enumerate(columns):
+        if inked:
+            seen, run_start = True, x + 1
+        elif seen and x - run_start + 1 > gap_px:
+            return run_start
+    return None
+
+
+def value_region(
+    match: LabelMatch,
+    anchor: Anchor,
+    page_size: tuple[int, int],
+    dpi: int = DPI,
+    gray: Image.Image | None = None,
+) -> Box | None:
+    """The value region in pixels: `anchor.range_mm` measured from the label (x from its right
+    edge, y from the top of its line), clipped to the page; None when wholly outside it.
+
+    For a range starting right of the label (x0 >= 0) and when the page image `gray` is
+    given, the region also ends at the first blank gap wider than `anchor.gap_mm` after ink
+    was seen, so a second column far to the right is not read as part of the value.
+    """
+    rx0, ry0, rx1, ry1 = anchor.range_mm
+    label = match.box
+    box = _clip((label[2] + _mm(rx0, dpi), label[1] + _mm(ry0, dpi),
+                 label[2] + _mm(rx1, dpi), label[1] + _mm(ry1, dpi)), page_size)
+    if box is None or gray is None or rx0 < 0:
+        return box
+    cut = _first_wide_gap(_ink(gray, box).any(axis=0), _mm(anchor.gap_mm, dpi))
+    return box if cut is None else (box[0], box[1], box[0] + cut, box[3])
+
+
+def strip_region(gray: Image.Image, match: LabelMatch, region: Box, gap_px: int) -> Box:
+    """The strip of section 4.1: the label's own text line, measured, and as far right as the
+    text goes within `region`.
+
+    Height: the label box widened by 15 % of its height; rows whose ink exceeds 5 % of the
+    region's width give the line, plus 2 px (the whole band when no row has that much ink).
+    End: the first run of blank columns wider than `gap_px` after ink, else the region's
+    right end.
+    """
+    label = match.box
+    pad = round(match.line_height * STRIP_WIDEN)
+    band = _clip((region[0], label[1] - pad, region[2], label[3] + pad), gray.size)
+    if band is None:
+        return region
+    ink = _ink(gray, band)
+    rows = np.flatnonzero(ink.sum(axis=1) > (band[2] - band[0]) * STRIP_ROW_INK)
+    first, last = (int(rows[0]), int(rows[-1]) + 1) if rows.size else (0, ink.shape[0])
+    top = max(0, band[1] + first - STRIP_PAD_PX)
+    bottom = min(gray.size[1], band[1] + last + STRIP_PAD_PX)
+    cut = _first_wide_gap(ink[first:last].any(axis=0), gap_px)
+    end = region[2] if cut is None else min(region[2], band[0] + cut + STRIP_PAD_PX)
+    return region[0], top, end, bottom

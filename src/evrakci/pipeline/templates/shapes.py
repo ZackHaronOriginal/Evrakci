@@ -103,13 +103,15 @@ def judge_value(template: Template, variable: Variable, value: VariableValue,
     section 5.2): shapes are not part of `template_revision`, so adding or removing one never
     forces a re-read, and the flag is recomputed on the stored readings instead.
 
-    - A confident value that fits no shape now is flagged ("Biçime uymuyor: ..."); it is never
-      changed silently: what was read becomes the suggestion (or its one-character fix).
-    - A value flagged only because a reading fit no shape is confident again once that
-      reading fits (the first one, in stored order, that is still above the threshold).
+    - A value is judged the way `read_document` chose it: a reading that failed only its shape
+      and fits now wins (the first one, in stored order, still above the threshold), so a
+      value flagged for its shape is confident again once its reading fits.
+    - Otherwise a confident value that fits no shape now is flagged ("Biçime uymuyor: ...");
+      it is never changed silently: what was read becomes the suggestion (or its fix).
 
-    A value staff typed or accepted (`edited`) is theirs and is left as it is. The vote, which
-    weighs misfits itself, passes `flag_misfits=False` and gets only the second step."""
+    Judging twice gives the same as judging once. A value staff typed or accepted (`edited`)
+    is theirs and is left as it is. The vote, which weighs misfits itself, passes
+    `flag_misfits=False`: a confident value that fails is then left for the vote to judge."""
     if value.edited:
         return value
     shapes = variable.shapes
@@ -117,7 +119,7 @@ def judge_value(template: Template, variable: Variable, value: VariableValue,
     def clean(text: str) -> str:
         return strip_suffix(text, template.strip_suffixes) if variable.strip_suffixes else text
 
-    if value.flagged:
+    def trusted() -> VariableValue | None:
         for i, reading in enumerate(value.readings):
             if (_misfit(reading) and reading.text
                     and reading.confidence >= template.min_confidence
@@ -127,14 +129,26 @@ def judge_value(template: Template, variable: Variable, value: VariableValue,
                 section = reading.section if reading.section >= 0 else None
                 return VariableValue(clean(reading.text), reading.confidence, section, False,
                                      "", tuple(readings))
+        return None
+
+    def renamed(readings) -> tuple[SectionReading, ...]:
+        """The misfit problems naming the shapes as they are now."""
+        return tuple(replace(r, problem=shape_problem(shapes)) if _misfit(r) else r
+                     for r in readings)
+
+    if value.flagged:
+        found = trusted()
+        if found is not None:
+            return found
         if shapes and any(_misfit(r) and r.problem != shape_problem(shapes)
                           for r in value.readings):  # the shapes changed: name the new ones
-            return replace(value, readings=tuple(
-                replace(r, problem=shape_problem(shapes)) if _misfit(r) else r
-                for r in value.readings))
+            return replace(value, readings=renamed(value.readings))
         return value
     if not flag_misfits or not value.value or matches(value.value, shapes):
         return value
+    found = trusted()  # an earlier reading failed only its old shape and fits now
+    if found is not None:
+        return found
     readings = list(value.readings)
     chosen = next((i for i, r in enumerate(readings)
                    if r.text and (r.section == value.section or value.section is None)
@@ -146,7 +160,7 @@ def judge_value(template: Template, variable: Variable, value: VariableValue,
     else:
         readings[chosen] = replace(readings[chosen], problem=shape_problem(shapes))
     suggestion = shape_suggestion(value.value, shapes) or value.value
-    return VariableValue("", 0.0, None, True, suggestion, tuple(readings))
+    return VariableValue("", 0.0, None, True, suggestion, renamed(readings))
 
 
 def judged(template: Template | None,

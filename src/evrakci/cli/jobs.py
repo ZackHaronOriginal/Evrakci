@@ -877,8 +877,8 @@ def fix_value(args: argparse.Namespace, store: JobStore) -> int:
     except TemplateError as error:
         raise UserError(str(error)) from None
     stored = current_values(job, document)
-    if stored is not None:  # the edit acts on the value as `is degerler` shows it
-        stored.update(current_values(job, document, template))
+    if stored is not None and key in stored:  # the edit acts on the value as shown; only it
+        stored[key] = current_values(job, document, template)[key]
     try:
         if args.oneri:
             accept_suggestion(job, document, key)

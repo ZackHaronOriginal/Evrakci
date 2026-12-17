@@ -178,3 +178,115 @@ def test_shapes_judge_the_value_after_suffix_removal():
     value = values[template.variables[0].key]
     assert not value.flagged and value.value == "1234"
     assert value_level(judge_value(template, template.variables[0], value)) == "emin"
+
+
+# -- re-review N1: judging is idempotent and an edit writes back only its own field ---------------
+
+AD = "Ad"
+
+
+def probe_template(shape="@@@"):
+    t = Template(id="t1", name="Deneme")
+    t.add_variable(AD)
+    t.add_variable(SICIL)
+    t.add_section(SICIL, Section(1, BOX))
+    t.add_section(SICIL, Section(1, (10.0, 10.0, 110.0, 20.0)))
+    t.add_shape(SICIL, shape)
+    t.set_pattern("{Sicil}")
+    return t
+
+
+def probe_values(template):
+    """Read while the shape was ###: section 0 "ABC" failed it, section 1 "123" won."""
+    ad, sicil = (v.key for v in template.variables)
+    return {
+        ad: VariableValue("Örnek", 0.95, 0, False, "", (SectionReading(0, "Örnek", 0.95),)),
+        sicil: VariableValue("123", 0.95, 1, False, "", (
+            SectionReading(0, "ABC", 0.95, "Biçime uymuyor: ###"),
+            SectionReading(1, "123", 0.95))),
+    }
+
+
+def _cases():
+    template = probe_template()
+    sicil = template.variables[1]
+    yield template, sicil, probe_values(template)[sicil.key]
+    yield template, sicil, VariableValue("12O", 0.95, 0, False, "",
+                                         (SectionReading(0, "12O", 0.95),))  # flagged now
+    yield template, sicil, VariableValue("", 0.0, None, True, "x", (
+        SectionReading(0, "xyz", 0.95, "Biçime uymuyor: ###"),))  # trusted now
+    yield template, sicil, VariableValue("", 0.0, None, True, "1", (
+        SectionReading(0, "1", 0.95, "Biçime uymuyor: #"),))  # renamed problem
+    plain = make_template()
+    plain.add_shape(SICIL, "####")
+    yield plain, plain.variables[0], VariableValue("12O4", 0.95, 0, False, "",
+                                                    (SectionReading(0, "12O4", 0.95),))
+
+
+def test_judging_twice_is_judging_once():
+    for template, variable, value in _cases():
+        once = judge_value(template, variable, value)
+        assert judge_value(template, variable, once) == once
+
+
+def test_the_probe_is_judged_as_a_new_read_would_choose():
+    template = probe_template()
+    sicil = template.variables[1]
+    value = judge_value(template, sicil, probe_values(template)[sicil.key])
+    assert not value.flagged and value.value == "ABC" and value.section == 0
+
+
+def _probe_job(template):
+    job = job_from_kinds({"a": "p"})
+    job.apply_template(["a/0"], template.id)
+    [document] = compute_documents(job)
+    store_reading(job, document, template.id, probe_values(template),
+                  template_revision(template))
+    return job, document
+
+
+def test_onayla_on_one_field_leaves_the_others_as_they_were():
+    for shape in ("@@@", "#"):  # trusted again, or flagged now
+        template = probe_template(shape)
+        ad, sicil = (v.key for v in template.variables)
+        job, document = _probe_job(template)
+        stored = job.values[document.page_ids[0]][sicil]
+        shown = current_values(job, document, template)[sicil]
+        checks = plan_export(job, {"t1": template})[0].checks
+        name = plan_export(job, {"t1": template})[0].name
+        assert confirm(job, document, ad, template)
+        assert job.values[document.page_ids[0]][sicil] == stored  # never written back
+        assert current_values(job, document, template)[sicil] == shown
+        [item] = plan_export(job, {"t1": template})
+        assert item.checks == checks and item.name == name
+        assert job.values[document.page_ids[0]][ad].edited
+
+
+def test_is_deger_on_one_field_leaves_the_others_as_they_were(tmp_path, capsys):
+    from fakes import make_pdf, text_page
+
+    from evrakci.cli import main
+    from evrakci.pipeline.store import JobStore
+    from evrakci.pipeline.templates.store import TemplateStore
+
+    jobs, root = tmp_path / "isler", tmp_path / "sablonlar"
+    templates = TemplateStore(root)
+    template = probe_template("#")
+    template.id = templates.create("Deneme").id
+    templates.save(template)
+    store = JobStore(jobs)
+    job = store.create_job("İş", [make_pdf(tmp_path / "t.pdf", [text_page()])])
+    job.apply_template(job.ordered_page_ids(), template.id)
+    [document] = compute_documents(job)
+    store_reading(job, document, template.id, probe_values(template),
+                  template_revision(template))
+    store.save(job)
+    sicil = template.variables[1].key
+    before = store.load(job.id).values[document.page_ids[0]][sicil]
+    checks = plan_export(job, {template.id: template})[0].checks
+    assert "okunamadı: Sicil" in checks
+    assert main(["--kok", str(jobs), "--sablon-kok", str(root), "is", "deger", job.id, "1",
+                 AD, "Yeni"]) == 0
+    after = store.load(job.id)
+    assert after.values[document.page_ids[0]][sicil] == before
+    assert plan_export(after, {template.id: template})[0].checks == checks

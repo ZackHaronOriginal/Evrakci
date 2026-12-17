@@ -3,6 +3,7 @@ with its sort choice in Yükle, and the "Belirsiz kesimler" row of "Ölçüte g�
 from __future__ import annotations
 
 import os
+import time
 
 import pytest
 from fakes import job_from_kinds, make_pdf, text_page
@@ -173,9 +174,12 @@ def test_a_bad_equivalent_says_why_and_keeps_what_was_typed(sablon):
 def _folder(tmp_path):
     folder = tmp_path / "taramalar"
     folder.mkdir()
-    for name, when in (("b.pdf", 300), ("a.pdf", 200), ("c.pdf", 100)):
+    # Made in the expected order (c, a, b) with matching modification times, so creation time
+    # (Windows, macOS) and modification time (Linux) agree; the pause outlasts a coarse clock.
+    for name, when in (("c.pdf", 100), ("a.pdf", 200), ("b.pdf", 300)):
         path = make_pdf(folder / name, [text_page(name)])
         os.utime(path, (when, when))
+        time.sleep(0.05)
     (folder / "not.txt").write_text("x")
     return folder
 

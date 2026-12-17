@@ -1,6 +1,7 @@
 name: CI
 
 on:
+  workflow_dispatch:
   # A change that touches only plans or ideas skips CI; nothing tested reads them. Other docs
   # still run it: docs/ui-goal holds files the checks below compare against.
   push:
@@ -36,6 +37,8 @@ jobs:
   test:
     needs: lint
     runs-on: ubuntu-latest
+    # The suite takes about 10 minutes; a hung test must not hold a runner for 6 hours.
+    timeout-minutes: 45
     env:
       QT_QPA_PLATFORM: offscreen
     steps:
@@ -52,7 +55,8 @@ jobs:
       - run: pip install -e ".[dev,rapidocr]"
       - name: OCR models (downloaded and checksum-verified)
         run: evrakci ocr-modelleri-indir
-      - run: pytest -q -n auto
+      # A test running over 10 minutes prints every thread's stack, so a hang names itself.
+      - run: pytest -q -n auto -o faulthandler_timeout=600
       - name: Shortcut audit (registry rules, tests per key, page-specific notes)
         run: python .claude/skills/shortcut-audit/audit_shortcuts.py --check
       - name: Shortcut contract (docs/ui-goal/shortcut-contract.tsv matches the registry)

@@ -1,7 +1,7 @@
 import ocrmypdf
 import pikepdf
 import pytest
-from conftest import needs_tesseract
+from conftest import GRAFT_EXPECTED, needs_tesseract
 from fakes import a4_with, add_text, make_pdf, page_text, render_line, text_page
 
 from evrakci.pipeline.ocr.engine import EngineUnavailable
@@ -196,8 +196,10 @@ def pdftotext(path, page):
 
     if shutil.which("pdftotext") is None:
         return page_text(path, page - 1)
-    return subprocess.run(["pdftotext", "-f", str(page), "-l", str(page), str(path), "-"],
-                          capture_output=True, text=True, check=True).stdout
+    # pdftotext writes Latin-1 unless told otherwise; Turkish letters then break a UTF-8 read.
+    out = subprocess.run(["pdftotext", "-enc", "UTF-8", "-f", str(page), "-l", str(page),
+                          str(path), "-"], capture_output=True, check=True).stdout
+    return out.decode("utf-8", errors="replace")
 
 
 def render_gray(path, index):
@@ -213,6 +215,14 @@ def assert_secret_out(path, page):
             assert line.split()[-1] in text and line.split()[1] in text
 
 
+def assert_page_withheld(path, page, result):
+    """The safe fallback (Tesseract 4 cannot graft): the page has no text layer at all, so no
+    secret and no public word is left in it, and the result lists the page as withheld."""
+    assert result.withheld == (page - 1,)
+    for text in (pdftotext(path, page), page_text(path, page - 1)):
+        assert text.strip() == "" and "98765" not in text and "Kasımpatı" not in text
+
+
 @needs_tesseract
 @pytest.mark.parametrize("rotate", [0, 90, 180, 270])
 def test_blanked_area_is_left_out_and_the_rest_kept(tmp_path, rotate):
@@ -223,10 +233,14 @@ def test_blanked_area_is_left_out_and_the_rest_kept(tmp_path, rotate):
     assert "98765" in page_text(plain.path, 0)  # the secret is readable without blanking
     out = tmp_path / "çıktı.pdf"
     result = add_text_layer(src, out, blank={0: [SECRET_BOX]})
-    assert result.pdfa and result.withheld == () and result.path == out
+    assert result.pdfa and result.path == out
     with pikepdf.open(out) as pdf:
         assert pdf.open_metadata().pdfa_status == "2B"
-    assert_secret_out(out, 1)
+    if GRAFT_EXPECTED:
+        assert result.withheld == ()
+        assert_secret_out(out, 1)
+    else:  # Tesseract 4: the graft is impossible, so the page is withheld whole
+        assert_page_withheld(out, 1, result)
     assert "98765" in page_text(out, 1)  # page 2 was not blanked
     for index in (0, 1):  # the page images are unchanged
         assert ImageChops.difference(render_gray(src, index), render_gray(out, index)) \
@@ -291,8 +305,12 @@ def test_blanking_with_pdfa_fallback(tmp_path, monkeypatch):
     monkeypatch.setattr(ocrmypdf, "ocr", no_pdfa)
     out = tmp_path / "o.pdf"
     result = add_text_layer(sensitive_scan(tmp_path), out, blank={0: [SECRET_BOX]})
-    assert not result.pdfa and "PDF/A" in result.note and result.withheld == ()
-    assert_secret_out(out, 1)
+    assert not result.pdfa and "PDF/A" in result.note
+    if GRAFT_EXPECTED:
+        assert result.withheld == ()
+        assert_secret_out(out, 1)
+    else:  # Tesseract 4: the page is withheld whole, the PDF/A fallback is unchanged
+        assert_page_withheld(out, 1, result)
 
 
 def test_empty_blank_changes_nothing(tmp_path, monkeypatch):

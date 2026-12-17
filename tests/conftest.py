@@ -140,6 +140,69 @@ needs_tesseract = pytest.mark.skipif(
 )
 
 
+# -- Tesseract generation: does the sensitive-area graft work here? -----------------------------
+# textlayer._graft takes OCRmyPDF's "/OCR-" text form XObject from the whitened copy. With
+# Tesseract 4 (Ubuntu 22.04's 4.1.1) that never succeeds, so the app falls back safely: the page
+# gets no text layer and is listed in `withheld`. Tests that expect the graft to work therefore
+# branch on GRAFT_EXPECTED: Tesseract 5+ keeps the full expectations, Tesseract 4 asserts the
+# fallback (the page is withheld, has no OCR words, and the secret is still absent).
+#
+# To check the Tesseract 4 branch on a machine that has Tesseract 5, set
+#     EVRAKCI_TEST_TESSERACT_MAJOR=4
+# The helper then reports major 4 and the autouse fixture below makes textlayer._graft raise
+# ValueError, as it does on real Tesseract 4.
+
+_TESSERACT_MAJOR_ENV = "EVRAKCI_TEST_TESSERACT_MAJOR"
+
+
+def _detect_tesseract_major() -> int:
+    forced = os.environ.get(_TESSERACT_MAJOR_ENV, "").strip()
+    if forced:
+        return int(forced)
+    import re
+    import subprocess
+
+    from evrakci.pipeline.ocr.tesseract import find_tesseract
+
+    binary = find_tesseract()
+    if binary is None:
+        return 0
+    try:
+        out = subprocess.run([str(binary), "--version"], capture_output=True, timeout=30,
+                             encoding="utf-8", errors="replace")
+    except (OSError, subprocess.SubprocessError):
+        return 0
+    # "tesseract 4.1.1" and "tesseract v5.3.0-..." (the version may go to stderr)
+    found = re.search(r"tesseract\s+v?(\d+)", out.stdout + "\n" + out.stderr, re.IGNORECASE)
+    return int(found.group(1)) if found else 0
+
+
+_major_cache: list[int] = []
+
+
+def tesseract_major() -> int:
+    """Major version of the installed Tesseract (0 when absent or unreadable); cached."""
+    if not _major_cache:
+        _major_cache.append(_detect_tesseract_major())
+    return _major_cache[0]
+
+
+GRAFT_EXPECTED = tesseract_major() >= 5
+
+
+@pytest.fixture(autouse=True)
+def _simulated_tesseract_4_cannot_graft(monkeypatch):
+    """With EVRAKCI_TEST_TESSERACT_MAJOR below 5, textlayer._graft fails like on Tesseract 4."""
+    forced = os.environ.get(_TESSERACT_MAJOR_ENV, "").strip()
+    if forced and int(forced) < 5:
+        from evrakci.pipeline.ocr import textlayer
+
+        def cannot_graft(*args, **kwargs):
+            raise ValueError("simulated Tesseract 4: no OCR text form XObject to graft")
+
+        monkeypatch.setattr(textlayer, "_graft", cannot_graft)
+
+
 def _rapidocr_missing() -> str | None:
     try:
         from evrakci.pipeline.ocr.rapid import RapidOcrEngine

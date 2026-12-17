@@ -3,7 +3,7 @@ import shutil
 import openpyxl
 import pikepdf
 import pytest
-from conftest import needs_tesseract
+from conftest import GRAFT_EXPECTED, needs_tesseract
 from fakes import add_text, make_pdf, qr_page, text_page
 
 from evrakci.pipeline.exporting import ExportError, export_job, may_delete_after_export
@@ -281,11 +281,21 @@ def test_export_keeps_a_sensitive_value_out_of_the_searchable_text(tmp_path):
                         engine=default_engine())
     text = page_text(result.paths[0], 0)
     assert "98765" not in text and "Kasımpatı" not in text
-    assert "4321" in text and "2026" in text
-    assert not any("Hassas" in c or "metin katmanı" in c for c in result.items[0].checks)
+    _public_text_kept_or_page_withheld(result, text)
 
 
 # -- fix round 1: real extraction, no fakes ------------------------------------------------------
+
+def _public_text_kept_or_page_withheld(result, text, public=("4321", "2026")):
+    """With the graft (Tesseract 5+) the public words stay and no check is raised. On
+    Tesseract 4 the page is withheld whole: no text layer, and the export says so."""
+    if GRAFT_EXPECTED:
+        assert all(word in text for word in public)
+        assert not any("Hassas" in c or "metin katmanı" in c for c in result.items[0].checks)
+    else:
+        assert text.strip() == ""
+        assert "metin katmanı eklenmedi: sayfa 1" in result.items[0].checks
+
 
 PUBLIC_LINES = [("Örnek Kayıt Şişli 2026", (20, 30)), ("Defter Merkez 4321", (20, 250))]
 
@@ -354,7 +364,7 @@ def test_a_scanners_hidden_text_never_survives_on_a_sensitive_page(tmp_path, wit
     (text,) = _texts(result)
     assert "55555" not in text and "ZEMHERI" not in text and "98765" not in text
     if with_layer:
-        assert "4321" in text and "2026" in text
+        _public_text_kept_or_page_withheld(result, text)
 
 
 @needs_tesseract
@@ -366,7 +376,12 @@ def test_born_digital_text_in_a_sensitive_area_is_removed(tmp_path):
     result = export_job(job, store.batch_files(job), {"t1": _sensitive()}, tmp_path / "out",
                         engine=_engine())
     (text,) = _texts(result)
-    assert "55555" not in text and "ZEMHERI" not in text and "4321" in text
+    assert "55555" not in text and "ZEMHERI" not in text
+    if GRAFT_EXPECTED:
+        assert "4321" in text
+    else:
+        assert text.strip() == ""
+        assert "metin katmanı eklenmedi: sayfa 1" in result.items[0].checks
 
 
 @needs_tesseract
@@ -377,8 +392,7 @@ def test_a_value_past_the_gap_but_inside_the_range_is_blanked(tmp_path):
                         engine=_engine())
     (text,) = _texts(result)
     assert "98765" not in text and "Kasımpatı" not in text
-    assert "4321" in text and "2026" in text
-    assert not any("Hassas" in c or "metin katmanı" in c for c in result.items[0].checks)
+    _public_text_kept_or_page_withheld(result, text)
 
 
 @needs_tesseract
@@ -390,7 +404,7 @@ def test_every_place_a_repeated_label_is_found_is_blanked(tmp_path):
                         engine=_engine())
     (text,) = _texts(result)
     assert "11111" not in text and "98765" not in text
-    assert "4321" in text and "2026" in text
+    _public_text_kept_or_page_withheld(result, text)
 
 
 # -- fix round 2: the write stage never leaves a sensitive page's own text behind -------------

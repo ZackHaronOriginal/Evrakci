@@ -190,7 +190,7 @@ def test_import_merge_or_skip_and_missing_list(tmp_path, capsys):
     dst_lists("olustur", "L")
     dst_lists("ekle", "L", "Sahibi")
     assert dst("ice-aktar", str(out)) == 2  # differs: a choice is needed
-    assert "Birleştirmek" in capsys.readouterr().err
+    assert "--birlestir" in capsys.readouterr().err
     assert dst("ice-aktar", str(out), "--atla") == 0
     capsys.readouterr()
     dst_lists("listele", "L")

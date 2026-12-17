@@ -416,3 +416,52 @@ def test_the_badge_is_drawn_for_the_first_section_and_the_chosen_one(win):
         BoxItem._badge = original
     assert (1, False) not in seen and {(0, False), (2, True)} <= set(seen), seen
     del items
+
+
+# -- import asks about a shared list that differs here (final review I2) --------------------------
+@pytest.mark.parametrize(("answer", "variants", "imported"), [
+    (True, ["Şube", "Ünvanı"], True), (False, ["Şube"], True), (None, ["Şube"], False)],
+    ids=["birlestir", "atla", "iptal"])
+def test_import_asks_about_a_shared_list_with_other_labels(qtbot, tmp_path, monkeypatch, answer,
+                                                           variants, imported):
+    from evrakci.pipeline.templates.model import Anchor, Section
+
+    window, _made = _window(qtbot, tmp_path, job=False)
+    screen, store = window.sablon, window.template_store
+    store.label_lists().create("Ortak", "Ünvan", ["Ünvanı"])
+    used = store.create("Etiketli")
+    used.add_variable("Ünvan")
+    used.add_section("Ünvan", Section(1, (0.0, 0.0, 210.0, 297.0), anchor=Anchor(
+        [], "Ortak", (1.0, -1.0, 80.0, 6.0))))
+    store.save(used)
+    target = tmp_path / "etiketli.json"
+    store.export(used.id, target)
+    store.label_lists().remove("Ortak", "Ünvanı")
+    store.label_lists().add("Ortak", "Şube")  # here the list now has other labels
+    asked = []
+    monkeypatch.setattr(screen, "_ask_lists", lambda names: asked.append(names) or answer)
+    screen.import_template(target)
+    assert asked == [["Ortak"]]
+    assert store.label_lists().get("Ortak").variants == variants
+    assert ("Etiketli (2)" in [t.name for t in store.list()]) is imported
+    if imported:
+        assert screen.template.name == "Etiketli (2)"
+
+
+def test_the_shared_list_question_offers_three_buttons_without_access_keys(qtbot, tmp_path,
+                                                                           monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    window, _made = _window(qtbot, tmp_path, job=False)
+    seen = []
+
+    def answer(box):
+        seen.extend(b.text() for b in box.buttons())
+        keep = next(b for b in box.buttons() if b.text().startswith("Mevcut"))
+        keep.click()
+        return 0
+
+    monkeypatch.setattr(QMessageBox, "exec", answer)
+    assert window.sablon._ask_lists(["Ortak"]) is False
+    assert sorted(seen) == ["Birleştir", "Mevcut olanı koru (atla)", "İptal"]
+    assert not any("&" in text for text in seen)

@@ -14,6 +14,7 @@ from PySide6.QtCore import QPoint
 from PySide6.QtWidgets import QFileDialog, QMenu, QMessageBox
 
 from evrakci.pipeline.templates.model import TemplateError
+from evrakci.pipeline.templates.store import DifferingLists
 
 TEMPLATE_MENU = ("sablonlar.sablon_adlandir", "sablonlar.sablon_cogalt", "sablonlar.sablon_sil",
                  None, "sablonlar.sablon_disa", "sablonlar.sablon_ice")
@@ -103,6 +104,22 @@ class TemplateFiles:
         answer = QMessageBox.question(self, "Evrakçı", text)
         return answer == QMessageBox.StandardButton.Yes
 
+    def _ask_lists(self, names: list[str]) -> bool | None:
+        """The imported template brings shared lists that exist here with other labels:
+        True merges them, False keeps the ones here, None cancels the import."""
+        box = QMessageBox(QMessageBox.Icon.Question, "Evrakçı",
+                          "Şablondaki ortak liste bu makinede farklı etiketlerle var: "
+                          f"{', '.join(names)}.", parent=self)
+        merge = box.addButton("Birleştir", QMessageBox.ButtonRole.AcceptRole)
+        keep = box.addButton("Mevcut olanı koru (atla)", QMessageBox.ButtonRole.ActionRole)
+        cancel = box.addButton("İptal", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(merge)
+        box.setEscapeButton(cancel)
+        box.exec()
+        clicked = box.clickedButton()
+        box.deleteLater()
+        return True if clicked is merge else False if clicked is keep else None
+
     def delete_template(self) -> None:
         """Sil: the file moves to the hidden "silinenler" folder (never unlinked), the toast
         "Geri al" moves it back. A template the open job uses is asked about first."""
@@ -175,7 +192,13 @@ class TemplateFiles:
                 return
         self.flush_save()
         try:
-            imported = self.store.import_file(Path(path))
+            try:
+                imported = self.store.import_file(Path(path))
+            except DifferingLists as differing:  # a shared list here has other labels: ask
+                merge = self._ask_lists(differing.names)
+                if merge is None:
+                    return
+                imported = self.store.import_file(Path(path), merge=merge)
         except (TemplateError, OSError) as error:
             self.message.setText(str(error) if isinstance(error, TemplateError)
                                  else "Şablon içe aktarılamadı.")

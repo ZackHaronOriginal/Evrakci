@@ -93,6 +93,15 @@ def _read(path: Path, label: str) -> Template:
         raise TemplateError(f"Şablon dosyası okunamadı: {label} ({error})") from error
 
 
+class DifferingLists(TemplateError):
+    """An import brings shared lists that exist here with other variants: the caller asks
+    whether to merge them or keep the ones here (`import_file(merge=...)`)."""
+
+    def __init__(self, names: list[str]) -> None:
+        self.names = list(names)
+        super().__init__(f"Bu makinede farklı içerikli ortak liste var: {', '.join(names)}.")
+
+
 class TemplateStore:
     def __init__(self, root: Path) -> None:
         self.root = Path(root)
@@ -265,9 +274,7 @@ class TemplateStore:
                 elif merge:
                     write.append(merge_lists(existing, item))
         if differing:
-            raise TemplateError(
-                f"Bu makinede farklı içerikli ortak liste var: {', '.join(differing)}. "
-                "Birleştirmek veya mevcut listeyi korumak için seçim yapın.")
+            raise DifferingLists(differing)
         return write
 
     def import_file(self, path: Path, merge: bool | None = None) -> Template:
@@ -292,8 +299,8 @@ class TemplateStore:
                           and turkish_upper(s.anchor.shared) not in available})
         if missing:
             raise TemplateError(
-                f"Şablonun kullandığı ortak liste bu makinede ve dosyada yok: "
-                f"{', '.join(missing)}. Hiçbir şey yazılmadı.")
+                "Şablonun kullandığı ortak liste bu makinede ve dosyada olmadığı için hiçbir "
+                f"şey yazılmadı: {', '.join(missing)}.")
         for item in lists_to_write:  # the lists first: a template never points at a missing one
             here.put(item)
         self.save(template)

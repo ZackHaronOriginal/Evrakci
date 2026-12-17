@@ -24,7 +24,7 @@ from evrakci.pipeline.templates.model import (
     template_to_dict,
 )
 from evrakci.pipeline.templates.read import LabelFinding, read_document
-from evrakci.pipeline.templates.store import TemplateStore, default_template_root
+from evrakci.pipeline.templates.store import DifferingLists, TemplateStore, default_template_root
 
 
 def template_store(args: argparse.Namespace) -> TemplateStore:
@@ -504,6 +504,10 @@ def import_template(args, _jobs) -> int:
     merge = True if args.birlestir else False if args.atla else None
     try:
         template = template_store(args).import_file(args.dosya, merge=merge)
+    except DifferingLists as error:
+        raise UserError(f"Bu makinede farklı içerikli ortak liste var ({', '.join(error.names)}), "
+                        "birleştirmek için --birlestir, buradakini korumak için --atla "
+                        "ekleyin.") from None
     except TemplateError as error:
         raise UserError(str(error)) from None
     print(f"Şablon içe aktarıldı: {template.name}")

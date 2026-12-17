@@ -15,7 +15,7 @@ from evrakci.pipeline.job import parse_page_id
 from evrakci.pipeline.ocr.engine import EngineUnavailable
 from evrakci.pipeline.render import render_page
 from evrakci.pipeline.templates.model import Template
-from evrakci.pipeline.templates.read import read_document, tried
+from evrakci.pipeline.templates.read import LabelFinding, read_document, tried
 from evrakci.pipeline.templates.values import VariableValue, value_level
 
 READ_DPI = 300
@@ -104,9 +104,11 @@ class ReadInput:
 
 
 def read_examples(job: ReadInput, numbers: list[int],
-                  progress: Callable[[int, int], None] | None = None
+                  progress: Callable[[int, int], None] | None = None,
+                  findings: dict[int, list[LabelFinding]] | None = None
                   ) -> dict[int, dict[str, VariableValue]]:
-    """Read the given examples one after the other (cancellable through `progress`)."""
+    """Read the given examples one after the other (cancellable through `progress`). When
+    `findings` is given, where each label section found its label is added to it by example."""
     engine = job.engine
     reason = engine.available()
     if reason:
@@ -123,8 +125,9 @@ def read_examples(job: ReadInput, numbers: list[int],
             return render_page(job.files[batch_id], page, job.rotations.get(pid, 0),
                                dpi=READ_DPI)
 
+        found = findings.setdefault(number, []) if findings is not None else None
         out[number] = read_document(job.template, len(page_ids), page_image, engine,
-                                  job.lists)
+                                  job.lists, found.append if found is not None else None)
     if progress is not None:
         progress(len(numbers), len(numbers))
     return out

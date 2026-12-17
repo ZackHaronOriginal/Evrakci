@@ -54,6 +54,8 @@ from evrakci.ui.sablon_canvas import CANVAS_DPI, BoxSpec, PageCanvas, pixels_to_
 from evrakci.ui.sablon_empty import EmptyState
 from evrakci.ui.sablon_files import TemplateFiles
 from evrakci.ui.sablon_inspector import InspectorPanel
+from evrakci.ui.sablon_label_list_dialog import LabelListDialog
+from evrakci.ui.sablon_labels import LabelOptions
 from evrakci.ui.sablon_live import LiveReads
 from evrakci.ui.sablon_nav import USER, NavPane
 from evrakci.ui.sablon_parts import TemplateEdit
@@ -85,7 +87,7 @@ def _widths() -> tuple[int, int]:
     return (360 if m.effective_density() == "comfortable" else 264, m.size("inspector-w"))
 
 
-class SablonScreen(LiveReads, Syncing, WeakExamples, TemplateFiles, QWidget):
+class SablonScreen(LabelOptions, LiveReads, Syncing, WeakExamples, TemplateFiles, QWidget):
     drawing_changed = Signal(bool)
     snap_changed = Signal(bool)
 
@@ -113,6 +115,12 @@ class SablonScreen(LiveReads, Syncing, WeakExamples, TemplateFiles, QWidget):
         self.values: dict = {}  # the live read of the example on the canvas
         self.example_values: dict[int, dict] = {}  # after "Bütün örneklerde dene"
         self.tried_all = False  # example_values holds a try-all (I-28 lists need one)
+        self.findings: dict[int, list] = {}  # where label sections found their labels, by example
+        self._read_findings: dict[int, list] = {}
+        self._all_findings: dict[int, list] = {}
+        self._label_pending: tuple[str, int] | None = None  # "Etikete göre bul" on, no label yet
+        self._dialog_list: str | None = None  # the shared list the list dialog shows
+        self.label_dialog = LabelListDialog(self)
         self._docs: list = []
         self._read_number = 0
         self.read_lines: list[str] = []
@@ -248,6 +256,26 @@ class SablonScreen(LiveReads, Syncing, WeakExamples, TemplateFiles, QWidget):
         side.grouping.tolerance_edited.connect(self._tolerance_edited)
         side.grouping.equivalent_added.connect(self._equivalent_added)
         side.grouping.equivalent_removed.connect(self._equivalent_removed)
+        side.grouping.suffix_added.connect(self._suffix_added)
+        side.grouping.suffix_removed.connect(self._suffix_removed)
+        side.firm_name_toggled.connect(self._firm_name_toggled)
+        side.grouping.strip_suffixes_toggled.connect(self._strip_suffixes_toggled)
+        side.shapes.shape_added.connect(self._shape_added)
+        side.shapes.shape_removed.connect(self._shape_removed)
+        side.label_mode_toggled.connect(self._label_mode_toggled)
+        label = side.label
+        label.labels_edited.connect(self._labels_edited)
+        label.shared_chosen.connect(self._shared_chosen)
+        label.shared_edit_clicked.connect(self._open_label_list)
+        label.range_edited.connect(self._range_edited)
+        label.quick_clicked.connect(self._quick_clicked)
+        label.strip_toggled.connect(self._strip_toggled)
+        label.gap_edited.connect(self._gap_edited)
+        label.sensitive_toggled.connect(self._sensitive_toggled)
+        dialog = self.label_dialog
+        dialog.list_created.connect(self._list_created)
+        dialog.variant_added.connect(self._variant_added)
+        dialog.variant_removed.connect(self._variant_removed)
         side.page_edited.connect(self._page_edited)
         side.box_edited.connect(self._box_edited)
         side.save_clicked.connect(self.save)
@@ -433,6 +461,7 @@ class SablonScreen(LiveReads, Syncing, WeakExamples, TemplateFiles, QWidget):
         self.variable_name = self.template.variables[0].name if self.template.variables else None
         self.section_index = None
         self.values, self.example_values = {}, {}
+        self.findings = {}
         self.tried_all = False
         self.close_weak_list()
         self.pattern.setText(self.template.filename_pattern)
@@ -588,7 +617,8 @@ class SablonScreen(LiveReads, Syncing, WeakExamples, TemplateFiles, QWidget):
     def _group_key_toggled(self, value: bool) -> None:
         if self.variable_name:
             name = self.variable_name
-            self._edit("Gruplama anahtarı", lambda t: t.set_group_key(name, value))
+            if not self._edit("Gruplama anahtarı", lambda t: t.set_group_key(name, value)):
+                self._sync_inspector()  # refused (it is the firm name): the box goes back
 
     def _tolerance_edited(self, value: int) -> None:
         if self.template is not None and value != self.template.group_tolerance:
@@ -701,6 +731,7 @@ class SablonScreen(LiveReads, Syncing, WeakExamples, TemplateFiles, QWidget):
         if job_id != self.job_id:  # another job: the old example number means nothing
             self.job_id, self.example, self.page_number = job_id, 0, 1
             self.values, self.example_values = {}, {}
+            self.findings = {}
             self.tried_all = False
             self.close_weak_list()
         self._docs = list(controller.documents()) if controller is not None else []
@@ -826,6 +857,7 @@ class SablonScreen(LiveReads, Syncing, WeakExamples, TemplateFiles, QWidget):
                                              index > 0 or faint))
         self.canvas.set_boxes(specs)
         self._push_readings()
+        self._push_overlay()
         if self.variable_name and self.section_index is not None:
             self.canvas.select(self.variable_name, self.section_index)
 

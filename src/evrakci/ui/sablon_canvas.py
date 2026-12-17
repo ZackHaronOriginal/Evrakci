@@ -77,6 +77,18 @@ class BoxSpec:
     level: str = ""  # emin / orta / kontrol / okunamadi
 
 
+@dataclass
+class Overlay:
+    """What a label section's last read found, in millimetres on the displayed page: the label's
+    outline, the region (or strip) the value was read from, and, when the label was not found,
+    the problem text, shown under the search area."""
+
+    area: Box
+    label: Box | None = None
+    region: Box | None = None
+    problem: str = ""
+
+
 class PageItem(QGraphicsItem):
     """The sheet: the scan, a hairline and A's two-step paper shadow (painted, not QSS)."""
 
@@ -235,6 +247,70 @@ class BoxItem(QGraphicsItem):
                          | Qt.AlignmentFlag.AlignLeft, self.label_text())
 
 
+class OverlayItem(QGraphicsItem):
+    """The label outline (solid) and the value region (dashed, washed) of a label section, or
+    the problem text where the region would be. Painted in device pixels like the boxes."""
+
+    def __init__(self, overlay: Overlay, per_mm: float) -> None:
+        super().__init__()
+        self.overlay = overlay
+        self._per_mm = per_mm
+        self._scale = 1.0
+        self.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+        self.setZValue(1.5)
+
+    def _rect(self, box: Box) -> QRectF:
+        x0, y0, x1, y1 = (v * self._per_mm for v in box)
+        return QRectF(x0, y0, x1 - x0, y1 - y0)
+
+    def set_scale(self, scale: float) -> None:
+        self.prepareGeometryChange()
+        self._scale = max(scale, 1e-3)
+
+    def boundingRect(self) -> QRectF:  # noqa: N802
+        rect = self._rect(self.overlay.area)
+        for box in (self.overlay.label, self.overlay.region):
+            if box is not None:
+                rect = rect.united(self._rect(box))
+        return rect.adjusted(-8 / self._scale, -8 / self._scale, 320 / self._scale,
+                             48 / self._scale)
+
+    def paint(self, painter, option, widget=None) -> None:  # noqa: N802
+        m = theme.manager()
+        overlay, world = self.overlay, painter.worldTransform()
+        accent = m.color("accent")
+        painter.save()
+        painter.resetTransform()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if overlay.region is not None:
+            wash = QColor(accent)
+            wash.setAlpha(46)
+            pen = QPen(accent, 2)
+            pen.setDashPattern([4, 3])
+            painter.setPen(pen)
+            painter.setBrush(wash)
+            painter.drawRect(world.mapRect(self._rect(overlay.region)))
+        if overlay.label is not None:
+            painter.setPen(QPen(accent, 2))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRoundedRect(world.mapRect(self._rect(overlay.label)).adjusted(-2, -2, 2, 2),
+                                    2, 2)
+        if overlay.problem:
+            area = world.mapRect(self._rect(overlay.area))
+            painter.setFont(m.font("caption"))
+            width = painter.fontMetrics().horizontalAdvance(overlay.problem) + 24
+            card = QRectF(area.left(), area.bottom() + 8, width, 22)
+            painter.setPen(QPen(m.color("stroke"), 1))
+            painter.setBrush(m.color("card"))
+            painter.drawRoundedRect(card, 4, 4)
+            icons.paint(painter, "triangle-alert",
+                        QRectF(card.left() + 6, card.center().y() - 7, 14, 14), "check-text", 2.0)
+            painter.setPen(m.color("check-text"))
+            painter.drawText(card.adjusted(24, 0, -6, 0), Qt.AlignmentFlag.AlignVCenter
+                             | Qt.AlignmentFlag.AlignLeft, overlay.problem)
+        painter.restore()
+
+
 class PageCanvas(QGraphicsView):
     """An example page with the template's boxes; zoom, pan, snap, handles and nudge."""
 
@@ -271,6 +347,7 @@ class PageCanvas(QGraphicsView):
         self._size = (0, 0)
         self._page: PageItem | None = None
         self._items: list[BoxItem] = []
+        self._overlay: OverlayItem | None = None
         self._selected: tuple[str, int] | None = None
         self._pct = 100
         self._auto = True  # fitted: follows the window until the user zooms
@@ -292,6 +369,7 @@ class PageCanvas(QGraphicsView):
         self._size = image.size if image is not None else (0, 0)
         self.scene().clear()
         self._items, self._page, self._rubber, self._drag, self._start = [], None, None, None, None
+        self._overlay = None
         if not self._size[0]:
             self.scene().setSceneRect(QRectF())
             self.view_changed.emit()
@@ -332,6 +410,22 @@ class PageCanvas(QGraphicsView):
         self._mark_selection()
         self._update_a11y()
         self.view_changed.emit()
+
+    def set_overlay(self, overlay: Overlay | None) -> None:
+        """Outline the found label and draw the range of the chosen label section (or its
+        problem text); None takes it away."""
+        if self._overlay is not None:
+            self.scene().removeItem(self._overlay)
+            self._overlay = None
+        if overlay is None or self._page is None:
+            return
+        item = OverlayItem(overlay, self._px(1))
+        item.set_scale(self._scale())
+        self.scene().addItem(item)
+        self._overlay = item
+
+    def overlay(self) -> Overlay | None:
+        return self._overlay.overlay if self._overlay is not None else None
 
     def boxes(self) -> list[BoxSpec]:
         return [item.spec for item in self._items]
@@ -447,6 +541,8 @@ class PageCanvas(QGraphicsView):
             self._page.set_scale(scale)
         for item in self._items:
             item.set_scale(scale)
+        if self._overlay is not None:
+            self._overlay.set_scale(scale)
         self.view_changed.emit()
 
     def px_per_mm(self) -> float:

@@ -219,3 +219,19 @@ def test_strip_ignores_a_stray_line_separated_by_blank_rows():
     region = value_region(m, anchor((1.0, -1.0, 80.0, 6.0)), img.size)
     box = strip_region(img, m, region, round(8 / 25.4 * DPI))
     assert box[3] == 436 + 1 + 2 and box[1] == 412 - 2
+
+
+def test_quick_range_uses_the_measured_label_or_the_assumed_one():
+    from evrakci.pipeline.templates.locate import quick_range
+
+    search = (20.0, 30.0, 80.0, 40.0)
+    assert quick_range("right", search) == (1.0, -1.0, 80.0, 5.0)  # 4 mm line assumed
+    assert quick_range("below", search) == (-22.0, 4.0, 38.0, 16.0)  # 22 mm label assumed
+    label = (300, 380, 520, 440)  # measured: 220 x 60 px at 300 dpi
+    right = quick_range("right", search, label, 300)
+    assert right == (1.0, -1.0, 80.0, 6.08)
+    below = quick_range("below", search, label, 300)
+    assert below[:2] == (-18.63, 5.08) and below[3] == 17.08
+    assert below[2] == pytest.approx(80.0 - 520 / 300 * 25.4, abs=0.01)
+    with pytest.raises(ValueError):
+        quick_range("left", search)

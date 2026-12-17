@@ -6,6 +6,7 @@ import os
 
 import pytest
 from fakes import job_from_kinds, make_pdf, text_page
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QInputDialog
 from test_kontrol_a import _window as kontrol_window
 from test_sablon_window import _window as sablon_window
@@ -42,6 +43,81 @@ def test_group_key_check_box_sets_the_flag_and_saves(sablon):
     assert not sablon.side.group_key.isChecked()
     sablon.select_variable("Firma")
     assert not sablon.side.group_key.isChecked()
+
+
+def test_firm_name_check_box_sits_beside_the_key_and_is_one_undo_step(sablon):
+    side = sablon.side
+    assert side.firm_name.text() == "Firma adı" and side.firm_name.isVisibleTo(side)
+    assert side.firm_name.parentWidget() is side.group_key.parentWidget()
+    steps = sablon.undo_stack.count()
+    side.firm_name.setChecked(True)
+    assert sablon.template.variable("Sicil_No").firm_name
+    assert _saved(sablon).variable("Sicil_No").firm_name
+    assert sablon.undo_stack.count() == steps + 1
+    sablon.undo_stack.undo()
+    assert not sablon.template.variable("Sicil_No").firm_name and not side.firm_name.isChecked()
+
+
+def test_a_variable_cannot_be_both_key_and_firm_name(sablon):
+    side = sablon.side
+    side.group_key.setChecked(True)
+    side.firm_name.setChecked(True)  # refused by the model, said, and the box goes back
+    assert not sablon.template.variable("Sicil_No").firm_name
+    assert "hem gruplama anahtarı hem firma adı" in sablon.message.text()
+    assert not side.firm_name.isChecked() and side.group_key.isChecked()
+    side.group_key.setChecked(False)
+    side.firm_name.setChecked(True)
+    side.group_key.setChecked(True)
+    assert not sablon.template.variable("Sicil_No").group_key and not side.group_key.isChecked()
+
+
+def test_suffixes_add_and_remove_in_the_grouping_dialog(sablon):
+    panel = sablon.side.grouping
+    assert panel.suffix_key.text() == "Kaldırılacak ekler"
+    steps = sablon.undo_stack.count()
+    panel.suffix.setText("ŞUBESİ")
+    panel.suffix_add.click()
+    assert sablon.template.strip_suffixes == ["ŞUBESİ"] and panel.suffix.text() == ""
+    assert sablon.undo_stack.count() == steps + 1
+    panel.suffix.setText("MERKEZİ")
+    panel.suffix.returnPressed.emit()
+    assert _saved(sablon).strip_suffixes == ["ŞUBESİ", "MERKEZİ"]
+    assert [panel.suffixes.item(i).text() for i in range(panel.suffixes.count())] \
+        == ["ŞUBESİ", "MERKEZİ"]
+    panel.suffixes.setCurrentRow(0)
+    panel.suffix_remove.click()
+    assert sablon.template.strip_suffixes == ["MERKEZİ"] and sablon.undo_stack.count() == steps + 3
+    sablon.undo_stack.undo()
+    assert panel.suffixes.count() == 2
+
+
+def test_a_bad_suffix_says_why_in_the_dialog(sablon):
+    panel = sablon.side.grouping
+    panel.suffix_add.click()
+    assert panel.error.text() == "Kaldırılacak ek boş olamaz." and not panel.error.isHidden()
+    assert sablon.message.text() == ""
+    panel.suffix.setText("ek")
+    panel.suffix_add.click()
+    panel.suffix.setText("EK")
+    panel.suffix_add.click()
+    assert "zaten var" in panel.error.text() and len(sablon.template.strip_suffixes) == 1
+
+
+def test_ekleri_kaldir_is_per_variable_and_one_undo_step(sablon):
+    panel = sablon.side.grouping
+    assert panel.variables_key.text() == "Ekleri kaldır"
+    rows = [(panel.variables.item(i).text(), panel.variables.item(i).checkState())
+            for i in range(panel.variables.count())]
+    assert [name for name, _ in rows] == ["Firma", "Sicil_No"]
+    assert all(state == Qt.CheckState.Unchecked for _, state in rows)
+    steps = sablon.undo_stack.count()
+    panel.variables.item(1).setCheckState(Qt.CheckState.Checked)
+    assert sablon.template.variable("Sicil_No").strip_suffixes
+    assert not sablon.template.variable("Firma").strip_suffixes
+    assert _saved(sablon).variable("Sicil_No").strip_suffixes
+    assert sablon.undo_stack.count() == steps + 1
+    sablon.undo_stack.undo()
+    assert panel.variables.item(1).checkState() == Qt.CheckState.Unchecked
 
 
 def test_the_button_opens_the_grouping_dialog(sablon, monkeypatch):

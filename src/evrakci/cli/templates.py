@@ -14,7 +14,7 @@ from evrakci.pipeline import select
 from evrakci.pipeline.ocr.tesseract import default_engine
 from evrakci.pipeline.render import DPI, PageRenderer
 from evrakci.pipeline.templates.label_lists import used_by
-from evrakci.pipeline.templates.locate import QUICK_BELOW, QUICK_RIGHT
+from evrakci.pipeline.templates.locate import LABEL_WIDTH_MM, LINE_HEIGHT_MM, quick_range
 from evrakci.pipeline.templates.model import (
     DEFAULT_GAP_MM,
     Anchor,
@@ -321,9 +321,6 @@ def set_group_tolerance(args, _jobs) -> int:
     return _edit(args, change)
 
 
-LINE_HEIGHT_MM = 4.0  # the line height --sag / --alt assume unless --satir-yuksekligi is given
-LABEL_WIDTH_MM = 22.0  # the label width --alt assumes unless --etiket-genisligi is given
-
 
 def set_label(args, _jobs) -> int:
     number = args.bolum
@@ -346,11 +343,10 @@ def set_label(args, _jobs) -> int:
         if args.aralik:
             value_range = tuple(args.aralik)
         elif args.alt:
-            x0, _, x1, _ = section.box_mm
-            right = max(x1 - x0 - args.etiket_genisligi, 1.0)
-            value_range = QUICK_BELOW(args.satir_yuksekligi, args.etiket_genisligi, right)
+            value_range = quick_range("below", section.box_mm, line_mm=args.satir_yuksekligi,
+                                      label_mm=args.etiket_genisligi)
         elif args.sag or base is None:
-            value_range = QUICK_RIGHT(args.satir_yuksekligi)
+            value_range = quick_range("right", section.box_mm, line_mm=args.satir_yuksekligi)
         else:
             value_range = base.range_mm
         gap = args.bosluk if args.bosluk is not None else (base.gap_mm if base else DEFAULT_GAP_MM)

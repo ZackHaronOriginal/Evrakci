@@ -59,6 +59,7 @@ class LabelFinding:
     page: int  # from 1, in this document
     text: str  # the words matched
     region: Box | None  # the area the value was read from, in pixels (None: nothing to read)
+    label: Box | None = None  # where the label was found, in pixels
 
 
 def _find(section: Section, page: Image.Image, lines: list[Line], labels: list[str],
@@ -100,7 +101,7 @@ def _read_label(section: Section, number: int, page: Image.Image, lines: list[Li
         return SectionReading(number, "", 0.0, "Etiket bulunamadı: " + ", ".join(labels))
     region = _value_box(section, match, page)
     if report is not None:
-        report(_matched_text(lines, match.box), region)
+        report(_matched_text(lines, match.box), region, match.box)
     result = engine.read_region(page.crop(region)) if region is not None else None
     text = normalize(result.text).lstrip(LEADING_DEBRIS) if result is not None else ""
     if not text:
@@ -148,8 +149,8 @@ def read_document(
                 continue
             page = image(index)
             if section.anchor is not None:
-                def report(text, region, key=variable.key, number=number, index=index):
-                    on_label(LabelFinding(key, number, index + 1, text, region))
+                def report(text, region, label, key=variable.key, number=number, index=index):
+                    on_label(LabelFinding(key, number, index + 1, text, region, label))
 
                 reading = _read_label(section, number, page, lines_of(index, page),
                                       template, engine, lists,

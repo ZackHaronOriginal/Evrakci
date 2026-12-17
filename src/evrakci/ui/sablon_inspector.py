@@ -36,6 +36,7 @@ from evrakci.ui.card_scroll import CardScroll
 from evrakci.ui.chrome import ElidedLabel, make_icon
 from evrakci.ui.sablon_canvas import MIN_BOX_MM, NUDGE_MM, fmt_mm
 from evrakci.ui.sablon_grouping import GroupingDialog
+from evrakci.ui.sablon_label_card import LabelCard, LabelState, ShapesDialog
 from evrakci.ui.sablon_parts import small_button_style
 from evrakci.ui.sablon_read import LEVELS, Shown
 
@@ -62,6 +63,9 @@ class InspectorState:
     busy: bool = False
     hint: str = ""  # shown instead of the cards' geometry when there is no box
     group_key: bool = False  # the variable's "Gruplama anahtarı"
+    firm_name: bool = False  # the variable's "Firma adı"
+    shapes: tuple[str, ...] = ()  # the variable's "Biçimler"
+    label: LabelState | None = None  # box mode: read by its label ("Etikete göre bul")
 
 
 class MmSpin(QDoubleSpinBox):
@@ -100,6 +104,14 @@ class MmSpin(QDoubleSpinBox):
         except ValueError:
             return QValidator.State.Invalid, text, pos
         return QValidator.State.Acceptable, text, pos
+
+
+class RangeSpin(MmSpin):
+    """A millimetre field that may be negative (the value range is measured from the label)."""
+
+    def __init__(self, label: str) -> None:
+        super().__init__(label)
+        self.setRange(-1000.0, 1000.0)
 
 
 class PageSpin(QSpinBox):
@@ -256,6 +268,8 @@ class InspectorPanel(QWidget):
     name_edited = Signal(str)
     required_toggled = Signal(bool)
     group_key_toggled = Signal(bool)
+    firm_name_toggled = Signal(bool)
+    label_mode_toggled = Signal(bool)
     page_edited = Signal(int)
     box_edited = Signal(tuple)  # x0, y0, x1, y1 in mm
     save_clicked = Signal()
@@ -301,18 +315,23 @@ class InspectorPanel(QWidget):
         self.name.editingFinished.connect(self._name_done)
         self.required.toggled.connect(self.required_toggled)
         self.group_key.toggled.connect(self.group_key_toggled)
+        self.firm_name.toggled.connect(self.firm_name_toggled)
+        self.label_mode.toggled.connect(self.label_mode_toggled)
         self.page.valueChanged.connect(self.page_edited)
         for spin in self.spins:
             spin.valueChanged.connect(self._geometry_edited)
+        self.setTabOrder(self.shapes_button, self.grouping_button)
         self.setTabOrder(self.grouping_button, self.more)
         self.setTabOrder(self.more, self.name)
         self.setTabOrder(self.name, self.required)
         self.setTabOrder(self.required, self.group_key)
-        self.setTabOrder(self.group_key, self.page)
+        self.setTabOrder(self.group_key, self.firm_name)
+        self.setTabOrder(self.firm_name, self.page)
         previous: QWidget = self.page
-        for spin in self.spins:
-            self.setTabOrder(previous, spin)
-            previous = spin
+        for widget in (*self.spins, self.label_mode, *self.label.tab_chain(),
+                       self.pattern):
+            self.setTabOrder(previous, widget)
+            previous = widget
         self.setTabOrder(previous, self.save)
         theme.follow(self, self._restyle, "sablon-inspector")
         scroll.viewport().installEventFilter(self)
@@ -362,10 +381,18 @@ class InspectorPanel(QWidget):
         self.grouping_button = QPushButton("Gruplama…")
         self.grouping_button.setProperty("sizeVariant", "sm")
         self.grouping_button.setAccessibleName("Gruplama ayarları")
-        self.grouping_button.setToolTip("Şablonun gruplama ayarları: benzerlik payı ve eşdeğer "
-                                        "ifadeler")
+        self.grouping_button.setToolTip("Şablonun gruplama ayarları: benzerlik payı, eşdeğer "
+                                        "ifadeler ve kaldırılacak ekler")
         self.grouping_button.clicked.connect(self.open_grouping)
+        # the value shapes of the variable: a dialog too (the cards fill the panel at 1366 x 768)
+        self.shapes = ShapesDialog(self)
+        self.shapes_button = QPushButton("Biçimler…")
+        self.shapes_button.setProperty("sizeVariant", "sm")
+        self.shapes_button.setAccessibleName("Biçimler")
+        self.shapes_button.setAutoDefault(False)
+        self.shapes_button.clicked.connect(self.open_shapes)
         top.addWidget(self.top, 1)
+        top.addWidget(self.shapes_button)
         top.addWidget(self.grouping_button)
         top.addWidget(self.more)
         col.addLayout(top)
@@ -400,9 +427,14 @@ class InspectorPanel(QWidget):
         self.group_key = QCheckBox("Gruplama anahtarı")
         self.group_key.setAccessibleName("Gruplama anahtarı")
         self.group_key.setToolTip("Bir sayfada bu değişkenin değeri değişirse yeni belge başlar.")
+        self.firm_name = QCheckBox("Firma adı")
+        self.firm_name.setAccessibleName("Firma adı")
+        self.firm_name.setToolTip("Bu değişken bir firmayı adıyla bulur; yalnızca adı olan "
+                                  "sayfalar adına göre bir firmaya katılır.")
         label_row = QHBoxLayout()
         label_row.addWidget(name_label, 1)
         label_row.addWidget(self.group_key)
+        label_row.addWidget(self.firm_name)
         name.addLayout(label_row)
         name.addWidget(self.name)
         card.addLayout(name)
@@ -439,10 +471,17 @@ class InspectorPanel(QWidget):
         geometry.addWidget(self.geometry_label)
         geometry.addLayout(grid)
         card.addWidget(self.geometry)
+        self.label_mode = QCheckBox("Etikete göre bul")
+        self.label_mode.setAccessibleName("Etikete göre bul")
+        self.label_mode.setToolTip("Değer, sayfanın neresinde olursa olsun etiketinin yanından "
+                                   "okunur; çizilen kutu etiketin arama alanı olur.")
+        card.addWidget(self.label_mode)
         self.hint = _label("")
         self.hint.setWordWrap(True)
         card.addWidget(self.hint)
         group.addWidget(self.box_card)
+        self.label = LabelCard(RangeSpin)
+        group.addWidget(self.label)
         return group
 
     def _read_group(self) -> QVBoxLayout:
@@ -471,6 +510,11 @@ class InspectorPanel(QWidget):
             card.addWidget(row)
         group.addWidget(self.read_card)
         return group
+
+    def open_shapes(self) -> None:
+        self.shapes.set_error("")
+        self.shapes.exec()
+        self.shapes_button.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def _pattern_group(self) -> QVBoxLayout:
         """The template's file-name pattern: A shows it in Dışa Aktar per job, the template's own
@@ -563,7 +607,8 @@ class InspectorPanel(QWidget):
         self.title.setText(state.title)
         self.sub.setText(state.sub)
         self.sub.setVisible(bool(state.sub))
-        fields = (self.name, self.required, self.group_key, self.page, *self.spins)
+        fields = (self.name, self.required, self.group_key, self.firm_name, self.label_mode,
+                  self.page, *self.spins)
         for widget in fields:
             widget.blockSignals(True)
         if not keep_typing:
@@ -571,12 +616,26 @@ class InspectorPanel(QWidget):
         self.required.setChecked(state.required)
         self.group_key.setChecked(state.group_key)
         self.group_key.setVisible(has)
+        self.firm_name.setChecked(state.firm_name)
+        self.firm_name.setVisible(has)
+        self.label_mode.setChecked(state.label is not None)
         self.page.setValue(state.page)
         self._set_geometry(state)
         for widget in fields:
             widget.blockSignals(False)
-        for widget in (self.page_key, self.page, self.geometry):
+        for widget in (self.page_key, self.page, self.geometry, self.label_mode):
             widget.setVisible(box_mode)
+        self.geometry_label.setText(
+            ("Arama alanı: " if state.label is not None else "") + "X, Y, genişlik, yükseklik (mm)")
+        self.label.setVisible(box_mode and state.label is not None)
+        if state.label is not None:
+            self.label.show_state(state.label)
+        self.shapes_button.setVisible(has)
+        count = len(state.shapes)
+        self.shapes_button.setText(f"Biçimler ({count})…" if count else "Biçimler…")
+        self.shapes_button.setToolTip("Değerin uyması gereken biçimler: " + ", ".join(state.shapes)
+                                      if count else "Değerin uyması gereken biçimler")
+        self.shapes.show_shapes(state.name, list(state.shapes))
         self.hint.setText(state.hint)
         self.hint.setVisible(bool(state.hint))
         for widget in (self.box_label, self.box_card, self.read_label, self.read_card):

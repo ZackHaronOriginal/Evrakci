@@ -51,7 +51,9 @@ class LiveReads:
         job = self._read_input()
         number = self._read_number = self.example
         self._read_template = job.template
-        self._read_task = Task(lambda _progress: reading.read_examples(job, [number])[number])
+        found = self._read_findings = {}
+        self._read_task = Task(
+            lambda _progress: reading.read_examples(job, [number], findings=found)[number])
         self._read_task.signals.done.connect(self._show_reads)
         self._read_task.signals.failed.connect(self._read_failed)
         self._busy_timer.start()
@@ -87,6 +89,7 @@ class LiveReads:
             return
         self.values = values
         self.example_values[self.example] = values
+        self.findings[self.example] = self._read_findings.get(self.example, [])
         self.read_lines = reading.lines(self._read_template, values)
         if self.message.text() == READ_FAILED:
             self.message.setText("")
@@ -135,7 +138,8 @@ class LiveReads:
             return
         job = self._read_input(numbers)
         self._read_template = job.template
-        task = Task(lambda progress: reading.read_examples(job, numbers, progress))
+        found = self._all_findings = {}
+        task = Task(lambda progress: reading.read_examples(job, numbers, progress, found))
         task.signals.progress.connect(self._all_progress)
         key = (self.job_id, self.template.id if self.template is not None else None)
 
@@ -183,6 +187,7 @@ class LiveReads:
 
     def _all_done(self, results: dict) -> None:
         self.example_values = results
+        self.findings = dict(self._all_findings)
         self.tried_all = True
         self.values = results.get(self.example, self.values)
         self.read_lines = reading.lines(self._read_template, self.values)

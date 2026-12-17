@@ -1,4 +1,5 @@
-"""The grouping settings of a template in Şablonlar: "Benzerlik payı" and "Eşdeğer ifadeler".
+"""The grouping settings of a template in Şablonlar: "Benzerlik payı", "Eşdeğer ifadeler" and
+"Kaldırılacak ekler".
 
 They live in a small dialog opened from the inspector (the inspector's cards already fill the
 panel at 1366 x 768). Like the inspector this dialog never edits the template: it shows what it
@@ -14,6 +15,8 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QPushButton,
     QSpinBox,
     QTreeWidget,
@@ -26,12 +29,16 @@ from evrakci.pipeline.templates.model import MAX_GROUP_TOLERANCE
 from evrakci.ui import theme
 
 LIST_ROWS = 4  # rows the equivalents list shows before it scrolls
+SUFFIX_ROWS = 3  # rows the suffix list shows before it scrolls
 
 
 class GroupingDialog(QDialog):
     tolerance_edited = Signal(int)
     equivalent_added = Signal(str, str)  # find, replace
     equivalent_removed = Signal(int)  # index in the template's list
+    suffix_added = Signal(str)
+    suffix_removed = Signal(int)  # index in the template's list
+    strip_suffixes_toggled = Signal(str, bool)  # variable, "Ekleri kaldır"
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -99,6 +106,46 @@ class GroupingDialog(QDialog):
         buttons.addWidget(self.remove)
         buttons.addStretch(1)
         card.addLayout(buttons)
+        self.suffix_key = QLabel("Kaldırılacak ekler")
+        self.suffix_key.setProperty("textRole", "caption")
+        self.suffix_key.setProperty("kind", "inspector-value")
+        card.addWidget(self.suffix_key)
+        self.suffixes = QListWidget()
+        self.suffixes.setUniformItemSizes(True)
+        self.suffixes.setAccessibleName("Kaldırılacak ekler")
+        self.suffixes.setToolTip("Değerin sonundan çıkarılır; yalnızca \"Ekleri kaldır\" "
+                                 "işaretli değişkenlerde.")
+        self.suffix_key.setBuddy(self.suffixes)
+        self.suffixes.setFixedHeight(m.size("row-h") * SUFFIX_ROWS)
+        card.addWidget(self.suffixes)
+        suffix_entry = QHBoxLayout()
+        suffix_entry.setSpacing(m.size("s2"))
+        self.suffix = QLineEdit()
+        self.suffix.setPlaceholderText("Ek")
+        self.suffix.setAccessibleName("Kaldırılacak ek")
+        self.suffix_add = QPushButton("Ekle")
+        self.suffix_add.setAccessibleName("Kaldırılacak ek ekle")
+        self.suffix_add.setAutoDefault(False)
+        self.suffix_remove = QPushButton("Kaldır")
+        self.suffix_remove.setAccessibleName("Seçili eki kaldır")
+        self.suffix_remove.setAutoDefault(False)
+        self.suffix_remove.setEnabled(False)
+        suffix_entry.addWidget(self.suffix, 1)
+        suffix_entry.addWidget(self.suffix_add)
+        suffix_entry.addWidget(self.suffix_remove)
+        card.addLayout(suffix_entry)
+        self.variables_key = QLabel("Ekleri kaldır")
+        self.variables_key.setProperty("textRole", "caption")
+        self.variables_key.setProperty("kind", "inspector-value")
+        card.addWidget(self.variables_key)
+        self.variables = QListWidget()
+        self.variables.setUniformItemSizes(True)
+        self.variables.setAccessibleName("Ekleri kaldır")
+        self.variables.setToolTip("İşaretli değişkenlerin değerinin sonundan yukarıdaki ekler "
+                                  "çıkarılır.")
+        self.variables_key.setBuddy(self.variables)
+        self.variables.setFixedHeight(m.size("row-h") * SUFFIX_ROWS)
+        card.addWidget(self.variables)
         self.error = QLabel()
         self.error.setWordWrap(True)
         self.error.setProperty("state", "bad")
@@ -115,6 +162,7 @@ class GroupingDialog(QDialog):
         card.addLayout(close_row)
         self.find.textEdited.connect(lambda _t: self.set_error(""))
         self.replace.textEdited.connect(lambda _t: self.set_error(""))
+        self.suffix.textEdited.connect(lambda _t: self.set_error(""))
 
         self.tolerance.valueChanged.connect(self.tolerance_edited)
         self.add.setAutoDefault(False)
@@ -125,8 +173,18 @@ class GroupingDialog(QDialog):
         self.remove.clicked.connect(self._remove)
         self.list.itemSelectionChanged.connect(
             lambda: self.remove.setEnabled(bool(self.list.selectedItems())))
+        self.variables.itemChanged.connect(
+            lambda item: self.strip_suffixes_toggled.emit(
+                item.text(), item.checkState() == Qt.CheckState.Checked))
+        self.suffix_add.clicked.connect(self._add_suffix)
+        self.suffix.returnPressed.connect(self._add_suffix)
+        self.suffix_remove.clicked.connect(self._remove_suffix)
+        self.suffixes.itemSelectionChanged.connect(
+            lambda: self.suffix_remove.setEnabled(bool(self.suffixes.selectedItems())))
 
-    def show_values(self, tolerance: int, equivalents: list[tuple[str, str]]) -> None:
+    def show_values(self, tolerance: int, equivalents: list[tuple[str, str]],
+                    suffixes: list[str] | None = None,
+                    variables: list[tuple[str, bool]] | None = None) -> None:
         """Show the template's settings without reporting an edit; the typing fields stay."""
         self.tolerance.blockSignals(True)
         self.tolerance.setValue(tolerance)
@@ -141,6 +199,33 @@ class GroupingDialog(QDialog):
         if 0 <= chosen < self.list.topLevelItemCount():
             self.list.setCurrentItem(self.list.topLevelItem(chosen))
         self.remove.setEnabled(bool(self.list.selectedItems()))
+        if suffixes is not None:
+            chosen = self.suffixes.currentRow()
+            self.suffixes.clear()
+            self.suffixes.addItems(suffixes)
+            if 0 <= chosen < self.suffixes.count():
+                self.suffixes.setCurrentRow(chosen)
+            self.suffix_remove.setEnabled(bool(self.suffixes.selectedItems()))
+        if variables is not None:
+            self.variables.blockSignals(True)
+            chosen = self.variables.currentRow()
+            self.variables.clear()
+            for name, on in variables:
+                item = QListWidgetItem(name)
+                item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                item.setCheckState(Qt.CheckState.Checked if on else Qt.CheckState.Unchecked)
+                self.variables.addItem(item)
+            if 0 <= chosen < self.variables.count():
+                self.variables.setCurrentRow(chosen)
+            self.variables.blockSignals(False)
+
+    def _add_suffix(self) -> None:
+        self.suffix_added.emit(self.suffix.text())
+
+    def _remove_suffix(self) -> None:
+        row = self.suffixes.currentRow()
+        if row >= 0:
+            self.suffix_removed.emit(row)
 
     def _add(self) -> None:
         self.equivalent_added.emit(self.find.text(), self.replace.text())
@@ -153,6 +238,9 @@ class GroupingDialog(QDialog):
     def clear_entry(self) -> None:
         self.find.clear()
         self.replace.clear()
+
+    def clear_suffix(self) -> None:
+        self.suffix.clear()
 
     def _remove(self) -> None:
         item = self.list.currentItem()

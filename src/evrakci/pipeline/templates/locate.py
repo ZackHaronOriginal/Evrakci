@@ -39,6 +39,38 @@ def QUICK_BELOW(  # noqa: N802
     return (-label_w_mm, line_h_mm, right_edge_mm, line_h_mm + 12.0)
 
 
+LINE_HEIGHT_MM = 4.0  # the line height a quick fill assumes when no label was measured
+LABEL_WIDTH_MM = 22.0  # the label width "Altında" assumes when no label was measured
+
+
+def quick_range(
+    kind: str,
+    search_mm: tuple[float, float, float, float],
+    label_px: Box | None = None,
+    dpi: int = DPI,
+    line_mm: float = LINE_HEIGHT_MM,
+    label_mm: float = LABEL_WIDTH_MM,
+) -> tuple[float, float, float, float]:
+    """The value range of a quick fill: kind "right" (Sağında) or "below" (Altında).
+
+    With the label's measured box `label_px` (pixels at `dpi`), its height and width are the
+    label's own and the search area's right edge is measured from the label's right edge. Without
+    it the label is assumed to sit at the left edge of the search area, `line_mm` high and
+    `label_mm` wide (what the command line does, which has no page to measure).
+    """
+    if label_px is not None:
+        line_mm = (label_px[3] - label_px[1]) / dpi * 25.4
+        label_mm = (label_px[2] - label_px[0]) / dpi * 25.4
+        right = search_mm[2] - label_px[2] / dpi * 25.4
+    else:
+        right = search_mm[2] - search_mm[0] - label_mm
+    if kind == "right":
+        return QUICK_RIGHT(round(line_mm, 2))
+    if kind == "below":
+        return QUICK_BELOW(round(line_mm, 2), round(label_mm, 2), round(max(right, 1.0), 2))
+    raise ValueError(kind)
+
+
 @dataclass(frozen=True)
 class Line:
     words: tuple[Word, ...]  # left to right

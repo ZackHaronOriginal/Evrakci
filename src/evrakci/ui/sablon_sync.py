@@ -84,6 +84,8 @@ class Syncing:
         template = self.template
         if template is None:
             return
+        if self._label_pending not in (None, (self.variable_name, self.section_index)):
+            self._label_pending = None  # another box: "Etikete göre bul" without a label is gone
         variable = self.current_variable()
         total = len(template.variables)
         sheet = self.canvas.page_mm() if self.canvas.has_page() else (210.0, 297.0)
@@ -100,7 +102,8 @@ class Syncing:
                 "variable", f"Değişken {self._number_of(variable.name)} / {total}",
                 variable.name, f"{count} bölüm" if count else "Henüz kutu yok",
                 variable.name, variable.required, read_title=read_title,
-                group_key=variable.group_key,
+                group_key=variable.group_key, firm_name=variable.firm_name,
+                shapes=tuple(variable.shapes),
                 shown=shown if self.values else None, busy=self._busy,
                 hint=("Sayfada Kutu çiz (B) ile bu değişkenin kutusunu çizin." if not count
                       else "Bir bölüm seçin ya da sayfada bir kutuya tıklayın."))
@@ -113,9 +116,14 @@ class Syncing:
                 "box", f"Kutu {index + 1} / {len(variable.sections)}", variable.name,
                 f"Bölüm {index + 1}, {page}{drawn_on(section.example)}", variable.name,
                 variable.required, section.page, section.box_mm, sheet, read_title,
-                shown if self.values else None, self._busy, group_key=variable.group_key)
+                shown if self.values else None, self._busy, group_key=variable.group_key,
+                firm_name=variable.firm_name, shapes=tuple(variable.shapes),
+                label=self._label_state(section))
         self.side.show_state(state)
-        self.side.grouping.show_values(template.group_tolerance, template.equivalents)
+        self.side.grouping.show_values(
+            template.group_tolerance, template.equivalents, template.strip_suffixes,
+            [(v.name, v.strip_suffixes) for v in template.variables])
+        self._push_overlay()
         extent = state.box if state.mode == "box" else None
         self.well.set_extent(extent)
 

@@ -35,7 +35,7 @@ class LiveReads:
             {n: tuple(documents[n - 1].page_ids) for n in wanted},
             dict(controller.store.batch_files(controller.job)),
             dict(controller.job.rotations), self._engine(),
-            self.store.label_lists())
+            self.store.label_lists().snapshot())  # read here, once, not in the worker
 
     def read_example(self) -> None:
         """Read the example on the canvas with the template as it is; when one read is already

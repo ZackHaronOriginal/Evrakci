@@ -5,8 +5,10 @@ ships none."""
 from __future__ import annotations
 
 import json
+import os
+import threading
 import unicodedata
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -86,6 +88,43 @@ def same_variants(a: LabelList, b: LabelList) -> bool:
             == {compare_key(v, ()) for v in b.variants})
 
 
+class LabelLists(Mapping):
+    """The shared lists as they were read once (by name, Turkish case ignored): what reading
+    and revision checks use, so no file is opened per call. `problem` names a lists file that
+    could not be read; the lists are then empty, as if there were none."""
+
+    def __init__(self, items: Iterable[LabelList] = (), problem: str | None = None) -> None:
+        self._items = {_key(item.name): item for item in items}
+        self.problem = problem
+
+    def __getitem__(self, name: str) -> LabelList:
+        return self._items[_key(unicodedata.normalize("NFC", name or "").strip())]
+
+    def __iter__(self) -> Iterator[str]:
+        return (item.name for item in self._items.values())
+
+    def __len__(self) -> int:
+        return len(self._items)
+
+    def get(self, name, default=None):
+        try:
+            return self[name]
+        except KeyError:
+            return default
+
+    def all(self) -> list[LabelList]:
+        return sorted(self._items.values(), key=lambda item: _key(item.name))
+
+
+# path -> ((mtime_ns, size), lists): the file is parsed again only when it changed
+_read_cache: dict[str, tuple[tuple[int, int], list[LabelList]]] = {}
+_cache_lock = threading.Lock()
+
+
+def _copies(lists: Iterable[LabelList]) -> list[LabelList]:
+    return [LabelList(item.name, item.kind, list(item.variants)) for item in lists]
+
+
 class LabelListStore:
     def __init__(self, root: Path) -> None:
         self.root = Path(root)
@@ -95,8 +134,32 @@ class LabelListStore:
         return self.root / LISTS_FILE
 
     def _load(self) -> list[LabelList]:
+        """The lists in the file; parsed once per version of the file (its time and size)."""
         if not self.path.is_file():
             return []
+        try:
+            stat = os.stat(self.path)
+        except OSError:
+            return self._parse()  # names the file
+        stamp, key = (stat.st_mtime_ns, stat.st_size), str(self.path)
+        with _cache_lock:
+            cached = _read_cache.get(key)
+        if cached is not None and cached[0] == stamp:
+            return _copies(cached[1])
+        lists = self._parse()
+        with _cache_lock:
+            _read_cache[key] = (stamp, _copies(lists))
+        return lists
+
+    def snapshot(self) -> LabelLists:
+        """The lists read once, for a template map. A file that cannot be read gives no lists
+        and its problem (never an exception: reading goes on without shared lists)."""
+        try:
+            return LabelLists(self._load())
+        except TemplateError as error:
+            return LabelLists((), str(error))
+
+    def _parse(self) -> list[LabelList]:
         try:
             data = json.loads(self.path.read_text(encoding="utf-8-sig"))
             if (not isinstance(data, dict) or data.get("format") != LISTS_FORMAT
@@ -108,13 +171,15 @@ class LabelListStore:
             return [LabelList.from_dict(item) for item in data["lists"]]
         except (OSError, ValueError, OverflowError, RecursionError) as error:
             raise TemplateError(
-                f"Etiket listeleri dosyası okunamadı: {LISTS_FILE} ({error})") from error
+                f"Etiket listeleri dosyası okunamadı: {self.path} ({error})") from error
 
     def _save(self, lists: list[LabelList]) -> None:
         from evrakci.pipeline.templates.store import _atomic  # store imports this module too
 
         data = {"format": LISTS_FORMAT, "version": LISTS_VERSION,
                 "lists": [item.to_dict() for item in lists]}
+        with _cache_lock:  # never trust a time stamp the write may leave unchanged
+            _read_cache.pop(str(self.path), None)
         _atomic(self.path, json.dumps(data, ensure_ascii=False, indent=1).encode("utf-8"))
 
     def all(self) -> list[LabelList]:
@@ -194,7 +259,8 @@ def used_by(name: str, templates: Iterable[Template] | object) -> list[str]:
 class TemplateMap(dict):
     """Loaded templates by id, carrying the shared label lists they were loaded with, so
     every place that compares revisions (export checks, reading, plans) resolves them the
-    same way without a new parameter."""
+    same way without a new parameter. Give it `LabelListStore.snapshot()`: the file is read
+    once, when the map is built, never per revision."""
 
     def __init__(self, items=(), lists=None):
         super().__init__(items)
@@ -229,7 +295,8 @@ def resolved_labels(anchor: Anchor, lists: LabelListStore | Mapping[str, LabelLi
     shared: list[str] = []
     if anchor.shared is not None:
         item = lists.get(anchor.shared)
-        if item is None:
-            raise TemplateError(f"Ortak etiket listesi yok: {anchor.shared}")
+        if item is None:  # a lists file that could not be read is named, not hidden
+            raise TemplateError(getattr(lists, "problem", None)
+                                or f"Ortak etiket listesi yok: {anchor.shared}")
         shared = item.variants
     return _dedupe([*anchor.labels, *shared])

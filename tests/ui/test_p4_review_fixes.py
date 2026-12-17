@@ -107,3 +107,16 @@ def test_r_shift_r_del_act_on_the_selection_without_the_loupe(qtbot, tmp_path):
     screen.rotate_selected(-90)
     screen.toggle_delete()
     assert ctl.job.deleted == {"a/0", "a/1", "a/2"}
+
+
+def test_template_map_names_a_damaged_lists_file_and_goes_on(qtbot, tmp_path):
+    window = _window(qtbot, tmp_path)
+    store = window.template_store
+    good = store.create("Sağlam")
+    lists = store.label_lists()
+    lists.path.write_text("{ bozuk", encoding="utf-8")
+    window.message.setText("")
+    found = window.template_map()
+    assert list(found) == [good.id] and len(found.lists) == 0
+    assert window.message.text().startswith(
+        f"Etiket listeleri dosyası okunamadı: {lists.path} (")

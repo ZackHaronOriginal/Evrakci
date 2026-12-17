@@ -508,14 +508,17 @@ def _layer_note(pdfa: bool, note: str | None) -> str:
 def _label_lists(args: argparse.Namespace):
     from evrakci.cli.templates import template_store
 
-    return template_store(args).label_lists()
+    lists = template_store(args).label_lists().snapshot()  # read once, not per revision
+    if lists.problem:  # read on without shared lists; the readings record it too
+        print(lists.problem, file=sys.stderr)
+    return lists
 
 
 def _job_templates(args: argparse.Namespace, job: Job) -> dict[str, Template | None]:
     from evrakci.cli.templates import template_store
 
     store_ = template_store(args)
-    found: dict[str, Template | None] = TemplateMap(lists=store_.label_lists())
+    found: dict[str, Template | None] = TemplateMap(lists=_label_lists(args))
     for application in job.templates:
         if application.template_id and application.template_id not in found:
             try:
@@ -710,6 +713,7 @@ def make_plan(args: argparse.Namespace, store: JobStore) -> int:
 
     total = len(page_ids)
     failed: dict[str, str] = {}
+    lists = _label_lists(args)
     try:
         for base in range(0, total, PLAN_CHUNK):
             def progress(done: int, _of: int, base: int = base) -> None:
@@ -717,7 +721,7 @@ def make_plan(args: argparse.Namespace, store: JobStore) -> int:
                       flush=True)
 
             result = read_pages(job, template, page_ids[base:base + PLAN_CHUNK], page_image,
-                                engine, progress=progress, lists=_label_lists(args))
+                                engine, progress=progress, lists=lists)
             failed.update(result.failed)
             store.save(job)
         print(file=sys.stderr)
@@ -729,7 +733,7 @@ def make_plan(args: argparse.Namespace, store: JobStore) -> int:
     finally:
         store.save(job)
     plan = build_plan(job, template, page_ids, {b.id: b.file_name for b in job.batches},
-                      _label_lists(args))
+                      lists)
     write_plan(plan, args.cikti)
     print(summary_text(plan))
     if failed:  # stored as unreadable; running the command again tries them again

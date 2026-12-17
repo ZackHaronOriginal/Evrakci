@@ -166,3 +166,99 @@ def test_import_keeps_no_template_when_the_list_write_fails(tmp_path, monkeypatc
     with pytest.raises(OSError):
         dst.import_file(out)
     assert dst.list() == []
+
+
+# -- read once (final review I3) ---------------------------------------------------------------
+
+
+def _shared_template():
+    from evrakci.pipeline.templates.model import Template
+
+    t = Template(id="t", name="T")
+    for name in ("A", "B", "C"):
+        t.add_variable(name)
+        t.add_section(name, Section(1, (0.0, 0.0, 210.0, 297.0), anchor=anchor(shared="Ortak")))
+    return t
+
+
+def _count_opens(monkeypatch):
+    import builtins
+    import io
+    import os
+    from pathlib import Path
+
+    calls = []
+    for owner, name in ((builtins, "open"), (io, "open"), (Path, "read_text"),
+                        (Path, "read_bytes"), (Path, "open"), (os, "stat")):
+        original = getattr(owner, name)
+
+        def counted(*args, _original=original, **kwargs):
+            calls.append(args[:1])
+            return _original(*args, **kwargs)
+
+        monkeypatch.setattr(owner, name, counted)
+    return calls
+
+
+def test_a_thousand_revisions_never_open_the_lists_file(tmp_path, monkeypatch):
+    from evrakci.pipeline.templates.label_lists import TemplateMap
+
+    store = LabelListStore(tmp_path)
+    store.create("Ortak", "", ["Şube ünvanı", "Ünvanı"])
+    templates = TemplateMap({"t": _shared_template()}, store.snapshot())
+    first = template_revision(templates["t"], templates.lists)
+    calls = _count_opens(monkeypatch)
+    for _ in range(1000):
+        assert template_revision(templates["t"], templates.lists) == first
+    assert calls == []
+
+
+def test_the_store_parses_the_file_once_per_version(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    store = LabelListStore(tmp_path)
+    store.create("Ortak", "", ["Şube"])
+    parsed = []
+    original = Path.read_text
+    monkeypatch.setattr(Path, "read_text",
+                        lambda self, *a, **k: parsed.append(self) or original(self, *a, **k))
+    for _ in range(50):
+        assert store.get("ortak").variants == ["Şube"]
+        assert [item.name for item in store.all()] == ["Ortak"]
+    assert len(parsed) <= 1
+    store.add("Ortak", "Ünvanı")  # a write is read again, whatever the time stamp says
+    assert store.get("Ortak").variants == ["Şube", "Ünvanı"]
+    store.get("Ortak").variants.append("değişmez")  # callers get copies
+    assert store.get("Ortak").variants == ["Şube", "Ünvanı"]
+
+
+def test_a_damaged_lists_file_reads_on_without_shared_lists_and_is_named(tmp_path):
+    from PIL import Image
+
+    from evrakci.pipeline.ocr.engine import Reading, Word
+    from evrakci.pipeline.templates.read import read_document
+
+    store = LabelListStore(tmp_path)
+    store.path.write_text("{bozuk", encoding="utf-8")
+    lists = store.snapshot()  # never raises
+    assert len(lists) == 0
+    assert lists.problem.startswith(f"Etiket listeleri dosyası okunamadı: {store.path} (")
+    template = _shared_template()
+    template_revision(template, lists)  # no exception either
+
+    class Engine:
+        name = "fake"
+
+        def available(self):
+            return None
+
+        def read_page(self, image):
+            return [Word("Şube", (300, 400, 500, 440), 0.9)]
+
+        def read_region(self, image):
+            return Reading("Örnek", 0.9)
+
+    values = read_document(template, 1, lambda _i: Image.new("L", (2480, 3508), 255),
+                           Engine(), lists)
+    for value in values.values():
+        assert value.flagged and value.readings[0].problem == lists.problem

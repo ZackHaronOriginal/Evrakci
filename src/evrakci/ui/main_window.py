@@ -1281,12 +1281,15 @@ class MainWindow(QMainWindow):
         return self.yukle.controller
 
     def template_map(self) -> dict:
-        found = TemplateMap(lists=self.template_store.label_lists())
+        lists = self.template_store.label_lists().snapshot()  # read once, not per revision
+        found = TemplateMap(lists=lists)
         damaged: list[str] = []
         for template in self.template_store.list(damaged.append):
             found[template.id] = template
         if damaged:  # a file that cannot be read is named, not skipped in silence (B-017)
             self.message.setText("Şablon dosyası okunamadı: " + ", ".join(sorted(damaged)))
+        elif lists.problem:  # read on without shared lists; each reading records it too
+            self.message.setText(lists.problem)
         return found
 
     def template_undo_stack(self) -> QUndoStack:

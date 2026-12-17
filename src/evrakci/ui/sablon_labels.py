@@ -279,7 +279,10 @@ class LabelOptions:
             return lists.create(name, kind)
 
         self._list_changed(create)
-        item = self.store.label_lists().get(name)
+        try:
+            item = self.store.label_lists().get(name)
+        except TemplateError:  # the dialog already says why
+            item = None
         if item is not None and not self.label_dialog.error.isVisibleTo(self.label_dialog):
             self._anchor_edit("Ortak liste", shared=item.name)  # the new list is the section's
 

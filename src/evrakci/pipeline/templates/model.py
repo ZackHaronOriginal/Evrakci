@@ -422,27 +422,32 @@ class Template:
         self.min_confidence = value
 
 
-def _section_content(section: Section) -> list:
+def _section_content(section: Section, lists=None) -> list:
     """What a section contributes to the revision. A box section stays as it always was; the
-    anchor is added only when there is one. `sensitive` changes nothing that is read."""
+    anchor is added only when there is one. `sensitive` changes nothing that is read. With
+    `lists` (a label list store or a name -> list mapping) the shared list's variants are
+    added, so changing the list changes the revision of the templates that use it."""
     content = [section.page, list(section.box_mm)]
     anchor = section.anchor
     if anchor is not None:
-        # Resolved contents of the shared list are added later; its name is included for now.
         content.append([list(anchor.labels), anchor.shared, list(anchor.range_mm),
                         anchor.strip, float(anchor.gap_mm)])
+        if lists is not None and anchor.shared is not None:
+            shared = lists.get(anchor.shared)
+            content[-1].append(sorted(shared.variants) if shared is not None else None)
     return content
 
 
-def template_revision(template: Template) -> str:
+def template_revision(template: Template, lists=None) -> str:
     """Changes whenever what is read changes: boxes, pages, their order, the threshold,
     the suffix list and which variables use it.
 
     The name, the file-name pattern and required marks do not change what is read.
+    `lists` (optional) resolves shared label lists; without it only their name counts.
     """
     content = [
         template.min_confidence,
-        [[v.key, [_section_content(s) for s in v.sections]] for v in template.variables],
+        [[v.key, [_section_content(s, lists) for s in v.sections]] for v in template.variables],
     ]
     if template.strip_suffixes:  # unused, the revision stays as it was
         content.append([list(template.strip_suffixes),

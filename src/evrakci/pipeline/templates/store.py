@@ -13,6 +13,13 @@ from collections.abc import Callable
 from pathlib import Path
 
 from evrakci.pipeline.ocr.models import data_dir
+from evrakci.pipeline.templates.label_lists import (
+    LISTS_FILE,
+    LabelList,
+    LabelListStore,
+    merge_lists,
+    same_variants,
+)
 from evrakci.pipeline.templates.model import (
     Template,
     TemplateError,
@@ -20,6 +27,7 @@ from evrakci.pipeline.templates.model import (
     template_to_dict,
 )
 
+LISTS_KEY = "etiket_listeleri"  # only inside an exported file
 _ID = re.compile(r"[0-9a-f]{1,32}")
 
 
@@ -88,6 +96,9 @@ class TemplateStore:
     def __init__(self, root: Path) -> None:
         self.root = Path(root)
 
+    def label_lists(self) -> LabelListStore:
+        return LabelListStore(self.root)
+
     def _path(self, template_id: str) -> Path:
         if not _ID.fullmatch(template_id or ""):
             raise KeyError(template_id)  # ids are hex; anything else never touches the disk
@@ -130,6 +141,8 @@ class TemplateStore:
             return []
         templates = []
         for path in self.root.glob("*.json"):
+            if path.name == LISTS_FILE:
+                continue
             try:
                 templates.append(self.load(path.stem))
             except (TemplateError, KeyError):
@@ -191,7 +204,11 @@ class TemplateStore:
         template = self.load(template_id)
         if not path.parent.is_dir():
             raise TemplateError(f"Klasör bulunamadı: {path.parent}")
-        text = json.dumps(template_to_dict(template), ensure_ascii=False, indent=1)
+        data = template_to_dict(template)
+        used = self._used_lists(template)
+        if used:
+            data[LISTS_KEY] = [item.to_dict() for item in used]
+        text = json.dumps(data, ensure_ascii=False, indent=1)
         handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=".sablon-", suffix=".tmp")
         try:
             with os.fdopen(handle, "w", encoding="utf-8") as out:
@@ -211,11 +228,56 @@ class TemplateStore:
             if os.path.exists(temporary):
                 os.unlink(temporary)
 
-    def import_file(self, path: Path) -> Template:
+    def _used_lists(self, template: Template) -> list:
+        names = {s.anchor.shared for v in template.variables for s in v.sections
+                 if s.anchor is not None and s.anchor.shared is not None}
+        if not names:
+            return []
+        lists = self.label_lists()
+        found = []
+        for name in sorted(names):
+            item = lists.get(name)
+            if item is None:
+                raise TemplateError(f"Ortak etiket listesi yok: {name}")
+            found.append(item)
+        return found
+
+    def _incoming_lists(self, path: Path, merge: bool | None) -> list:
+        """The lists to write for an import: those missing here, and (merge=True) the union for
+        those that differ. A differing list with merge=None is a question the caller must answer."""
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8-sig")).get(LISTS_KEY, [])
+            if not isinstance(raw, list):
+                raise TemplateError("etiket listeleri bir liste olmalı")
+            incoming = [LabelList.from_dict(item) for item in raw]
+        except (OSError, ValueError, OverflowError, RecursionError, AttributeError) as error:
+            raise TemplateError(f"Şablon dosyası okunamadı: {path.name} ({error})") from error
+        here = self.label_lists()
+        write, differing = [], []
+        for item in incoming:
+            existing = here.get(item.name)
+            if existing is None:
+                write.append(item)
+            elif not same_variants(existing, item):
+                if merge is None:
+                    differing.append(item.name)
+                elif merge:
+                    write.append(merge_lists(existing, item))
+        if differing:
+            raise TemplateError(
+                f"Bu makinede farklı içerikli ortak liste var: {', '.join(differing)}. "
+                "Birleştirmek veya mevcut listeyi korumak için seçim yapın.")
+        return write
+
+    def import_file(self, path: Path, merge: bool | None = None) -> Template:
+        """Import a template file. Shared lists in the file are added when missing; a list that
+        exists here with other variants is merged (merge=True), kept as it is (merge=False), or,
+        with merge=None, refused so the caller can ask."""
         path = Path(path)
         if not path.is_file():
             raise TemplateError(f"Dosya bulunamadı: {path.name}")
         template = _read(path, path.name)
+        lists_to_write = self._incoming_lists(path, merge)
         template.id = uuid.uuid4().hex[:10]  # never trust an id (or path) from a file
         try:
             name = clean_name(template.name)
@@ -223,4 +285,8 @@ class TemplateStore:
             raise TemplateError(f"{path.name}: {error}") from None
         template.name = self._unique_name(name)
         self.save(template)
+        if lists_to_write:
+            here = self.label_lists()
+            for item in lists_to_write:
+                here.put(item)
         return template

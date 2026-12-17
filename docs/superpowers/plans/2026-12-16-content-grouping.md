@@ -27,7 +27,7 @@
 4. Turkish case in comparisons: `istanbul` vs `İSTANBUL`, `ı`/`I`, equal after normalising.
 5. Removing a value cut in Kontrol, then undo: the mark comes back as it was.
 
-## Safer defaults (owner to confirm)
+## Safer defaults (confirmed by the owner, 2026-12-17)
 
 Where the request left a choice open, the safer option was taken. Items 1–12 are spec §12, word for word; item 13 was added while building. Each line is binding for the tasks below.
 

@@ -197,7 +197,7 @@ Nothing has to move for this feature: every new rule lives in `pipeline/` (`runs
 (`degerler_model`, `disa_aktar_model`, the undo history, `kontrol_review`'s `incelendi.json`) stay for later; none
 of them is needed for CLI parity here, because uncertain cuts reach Dışa Aktar through `plan_export`'s checks.
 
-## 12. Defaults taken (owner to confirm)
+## 12. Defaults taken (confirmed by the owner, 2026-12-17)
 
 1. A key that differs while another key agrees **cuts** (flagged), rather than merging.
 2. Tolerance 1 character for "probably a misread".

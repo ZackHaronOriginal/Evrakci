@@ -310,7 +310,7 @@ All with synthetic pages (`samples/synthetic/`, the `synthetic.py` helper), neve
   box-only template stays version 1 and byte-identical.
 - `template_revision` changes with any anchor field and not with shapes.
 
-## 10. Defaults taken (owner to confirm)
+## 10. Defaults taken (confirmed by the owner, 2026-12-17)
 
 1. The search area defaults to the whole page; the user narrows it when a label repeats.
 2. Label match allowance: `max(1, len // 6)` edits on the comparison key; each edit costs 10 % confidence.
@@ -450,10 +450,24 @@ long as some pages tie them together, even if no single page shows all of them.
 6. **Same answer every time.** Pages are processed in creation order with ties broken by page order, so the same
    job and template always give the same groups.
 
-**Cutting.** Each page gets the firm of its key values; if it has none, the firm its name values belong to. A new
-document starts where two consecutive pages belong to different firms. A firm that appears again later in the stream
-starts a new document there too (documents stay unbroken runs), and that document is flagged `tekrar`
-("Bu firma daha önce de geçti: s. …") for staff to check.
+**Cutting — creation order is the backbone (owner, 2026-12-17).** Files are in creation order (date and time, as
+Windows Explorer sorts them) and that order is never changed: a document is always an unbroken run in it. Linking
+only decides *where along that order* runs begin and end; it never moves a page and never joins pages that are not
+next to each other in the order. Each page gets the firm of its key values; if it has none, the firm its name
+values belong to.
+
+- **Between two pages of the same firm, everything belongs to that firm** ("sandwich" rule): if pages *i* and *j*
+  belong to firm X and no page between them belongs confidently (by a trusted key, safeguard 1) to another firm,
+  pages *i..j* are one document, whatever the pages in between show (no key, a name only, an unreadable page, a
+  misread key that fails its shape or confidence).
+- If a page between them does carry a trusted key of another firm Y, the order is kept and cuts are made around it,
+  and both cuts are flagged `karisik` ("X firmasının sayfaları arasında Y'nin anahtarı var") for staff to check —
+  never resolved silently.
+- A new document starts where two consecutive pages belong to different firms.
+- A firm that appears again further on (after other firms' documents) starts a new document there; that document is
+  flagged `tekrar` ("Bu firma daha önce de geçti: s. …").
+- **Time alone never cuts.** Several documents can be scanned within the same second (e.g. 10.36.12 to 10.36.14),
+  so timestamps give the order, not the boundaries.
 
 **Neighbour rule (pages with only an ünvan, Option A).** A page whose name values match no group, or match two,
 is compared with the voted names (eski and yeni) of the document before and the one after it. It joins the closer
@@ -466,15 +480,20 @@ key change. The uncertain reasons gain `tekrar` and the two new `karisik` detail
 naming and export are unchanged; `plan.json` gets a firm number per document so the plan shows which documents
 are the same firm.
 
-## 14. What is still open before building
+## 14. Status before building (2026-12-17)
 
-- **Defaults to confirm:** §10 of this design (12 items) and the new choices in §13.1 (role check box "Firma adı",
-  the bridge rule needing two pages per group, flag-not-refuse for repeats).
-- **Defaults of the content grouping already on this branch** (spec 2026-12-16 §12) are still unconfirmed.
-- **Coloured-ink filter:** the corrected filter (keep dark pixels, §4.3) is untested; measure it before it ships,
-  or ship with stamped fields simply flagged.
-- **Real scans:** the trial ran only on generated pages (§12). 5–10 real pages would show the real label-finding
-  rate; until then the numbers are an upper bound.
-- **I9 from content grouping:** a way for staff to clear an uncertain mark they have checked. The `okunamadi`
-  flood on name-only first pages is largely addressed by the neighbour rule.
-- **Implementation plan:** not written yet; to be written from this design once the above is settled.
+- **Defaults confirmed** by the owner: §10 of this design, the choices in §13.1, and the content grouping defaults
+  (spec 2026-12-16 §12).
+- **Stamps [default, owner may change]:** this build ships **without** the coloured-ink filter. Stamped values are
+  expected to come out low in confidence or to fail their shapes, and are flagged for staff by the existing rules.
+  The corrected filter (§4.3) is later work, to be measured first. `ink` is not added to the model in this build.
+- **Real scans:** none will be provided. The label-finding rate (§12) is measured on generated pages only and is an
+  upper bound; the build relies on flags and staff review for what the trial cannot show.
+- **Same-second order (checked in code, `pipeline/inputs.py: sorted_pdfs`):** files are sorted by the full creation
+  timestamp (sub-second precision, as Explorer sorts by date), so files created within one second keep their real
+  order; only exactly equal timestamps fall back to natural name order (`tarama_2` before `tarama_10`), which is
+  stable and is also how Explorer breaks ties by name. One gap found: on Windows with Python 3.11 `st_birthtime`
+  does not exist and the code falls back to the *modification* time; Windows keeps creation time in `st_ctime`
+  there. The installer bundles Python 3.12, so shipped builds are right; the plan fixes the 3.11 path.
+- **I9** (clearing a checked uncertain mark) is part of the plan.
+- **Implementation plan:** `docs/superpowers/plans/2026-12-17-label-reading.md`.

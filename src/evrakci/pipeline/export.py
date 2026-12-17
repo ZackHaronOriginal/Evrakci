@@ -25,6 +25,14 @@ from evrakci.pipeline.templates.model import (
 NOTE_INVALID = "Geçersiz karakter silindi"
 NOTE_SHORTENED = "Dosya adı kısaltıldı (klasör yolu uzun)"
 CHECK_SUBFOLDER = "Kontrol gerekenler"  # subfolder of the export folder for documents to check
+# Checks added while the text layer is made, followed by ": sayfa 2, 3".
+CHECK_SENSITIVE_MISSING = "Hassas alan bulunamadı"  # the page's text layer is left out
+CHECK_NO_LAYER = "metin katmanı eklenmedi"
+
+
+def pages_check(check: str, pages) -> str:
+    """`check` naming document pages (from 0): "Hassas alan bulunamadı: sayfa 1, 3"."""
+    return f"{check}: sayfa " + ", ".join(str(index + 1) for index in sorted(pages))
 
 
 @dataclass

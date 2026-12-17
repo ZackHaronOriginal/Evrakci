@@ -13,12 +13,16 @@ from pathlib import Path
 
 import pikepdf
 
+from evrakci.pipeline.cuts import document_template
 from evrakci.pipeline.disk_errors import NO_ROOM, disk_message, disk_reason, technical
 from evrakci.pipeline.export import (
+    CHECK_NO_LAYER,
+    CHECK_SENSITIVE_MISSING,
     CHECK_SUBFOLDER,
     NOTE_SHORTENED,
     ExportItem,
     clash_note,
+    pages_check,
     plan_export,
 )
 from evrakci.pipeline.index import write_index
@@ -26,7 +30,10 @@ from evrakci.pipeline.job import Job, LastExport, job_state
 from evrakci.pipeline.naming import fit_names, unique_names
 from evrakci.pipeline.ocr.engine import EngineUnavailable
 from evrakci.pipeline.ocr.textlayer import add_text_layer
+from evrakci.pipeline.render import PageRenderer
+from evrakci.pipeline.templates.label_lists import lists_of
 from evrakci.pipeline.templates.model import Template
+from evrakci.pipeline.templates.read import sensitive_regions
 from evrakci.pipeline.writer import write_documents
 
 Progress = Callable[[str, int, int], None]  # stage ("write" | "layer"), done, total
@@ -167,13 +174,20 @@ def export_job(
             # The original stays in place until the layered copy is complete.
             layered = path.with_name(path.name + ".gecici")
             try:
-                layer = add_layer(path, layered, tessdata=tessdata)
+                blank = _sensitive_areas(job, item, templates, path, engine)
+                missing = sorted(index for index, boxes in blank.items() if boxes is None)
+                if missing:
+                    item.checks.append(pages_check(CHECK_SENSITIVE_MISSING, missing))
+                if blank:
+                    layer = add_layer(path, layered, tessdata=tessdata, blank=blank)
+                else:
+                    layer = add_layer(path, layered, tessdata=tessdata)
                 os.replace(layered, path)
             except (EngineUnavailable, OSError) as error:
                 why = disk_message(error, out_dir) if isinstance(error, OSError) else str(error)
                 done = ", ".join(p.name for p in paths[: number - 1]) or "yok"
                 for later in items[number - 1:]:
-                    later.checks.append("metin katmanı eklenmedi")
+                    later.checks.append(CHECK_NO_LAYER)
                 index_note = _write_index_quietly(items, job, out_dir, exported_at, result)
                 raise ExportError(
                     f"{path.name}: {why.rstrip('.')}. Tüm belgeler yazıldı; "
@@ -182,6 +196,8 @@ def export_job(
                 ) from None
             finally:
                 layered.unlink(missing_ok=True)
+            if layer.withheld:
+                item.checks.append(pages_check(CHECK_NO_LAYER, layer.withheld))
             item.pdfa = layer.pdfa
             if not layer.pdfa and layer.note:
                 item.pdfa_note = layer.note
@@ -196,6 +212,26 @@ def export_job(
         result.index_written = True
         _record_export(job, out_dir, exported_at, result)
     return result
+
+
+def _sensitive_areas(job: Job, item: ExportItem, templates: Mapping[str, Template | None],
+                     path: Path, engine) -> dict[int, list | None]:
+    """The areas of the document's "Hassas alan" sections to keep out of its text layer, per
+    page of the written file; None for a page whose label was not found."""
+    template_id, _ = document_template(job, item.document)
+    template = templates.get(template_id) if template_id is not None else None
+    if template is None or not any(s.sensitive for v in template.variables for s in v.sections):
+        return {}
+    count, lists = len(item.document.page_ids), lists_of(templates)
+    try:
+        with PageRenderer(path) as pages:
+            return sensitive_regions(template, count, pages.render, engine, lists)
+    except Exception:  # noqa: BLE001 - the file cannot be rendered: no area is known
+
+        def unreadable(index: int):
+            raise OSError(path.name)
+
+        return sensitive_regions(template, count, unreadable, engine, lists)
 
 
 def _index_reason(error: Exception, out_dir: Path) -> str:

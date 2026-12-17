@@ -157,3 +157,149 @@ def test_works_when_tesseract_is_not_on_path(tmp_path, monkeypatch):
     out = tmp_path / "o.pdf"
     result = add_text_layer(scan(tmp_path), out)
     assert result.pdfa and "Örnek" in page_text(out, 0)
+
+
+# -- sensitive areas kept out of the text layer (label-reading design, section 4.2) -------------
+
+SECRET = "Kasımpatı 98765"
+PUBLIC = ("Örnek Kayıt Şişli 2026", "Defter Merkez 4321")
+
+
+def sensitive_scan(folder, rotate=0):
+    """Two 300 dpi pages, each with a public line, the secret line at 60 mm and a public
+    line; `rotate` turns the first page's /Rotate while it still displays upright."""
+    from fakes import a4_300
+
+    folder.mkdir(parents=True, exist_ok=True)
+    lines = [(PUBLIC[0], (20, 30)), (SECRET, (20, 60)), (PUBLIC[1], (20, 90))]
+    first = a4_300(lines)
+    if rotate:
+        first = first.rotate(rotate, expand=True)
+    src = make_pdf(folder / "hassas.pdf", [first, a4_300(lines)], dpi=300)
+    if rotate:
+        with pikepdf.open(src, allow_overwriting_input=True) as pdf:
+            pdf.pages[0].rotate(rotate, relative=True)
+            pdf.save(src)
+    return src
+
+
+SECRET_BOX = (0, round(60 / 25.4 * 300) - 10, 2480, round(60 / 25.4 * 300) + 110)  # 300 dpi px
+
+
+def words(text):
+    return set(text.split())
+
+
+def pdftotext(path, page):
+    import shutil
+    import subprocess
+
+    if shutil.which("pdftotext") is None:
+        return page_text(path, page - 1)
+    return subprocess.run(["pdftotext", "-f", str(page), "-l", str(page), str(path), "-"],
+                          capture_output=True, text=True, check=True).stdout
+
+
+def render_gray(path, index):
+    from evrakci.pipeline.render import render_page
+
+    return render_page(path, index, dpi=72)
+
+
+def assert_secret_out(path, page):
+    for text in (pdftotext(path, page), page_text(path, page - 1)):
+        assert "98765" not in text and "Kasımpatı" not in text and "Kas" not in text
+        for line in PUBLIC:  # every other word is kept
+            assert line.split()[-1] in text and line.split()[1] in text
+
+
+@needs_tesseract
+@pytest.mark.parametrize("rotate", [0, 90])
+def test_blanked_area_is_left_out_and_the_rest_kept(tmp_path, rotate):
+    from PIL import ImageChops
+
+    src = sensitive_scan(tmp_path, rotate)
+    plain = add_text_layer(src, tmp_path / "duz.pdf")
+    assert "98765" in page_text(plain.path, 0)  # the secret is readable without blanking
+    out = tmp_path / "çıktı.pdf"
+    result = add_text_layer(src, out, blank={0: [SECRET_BOX]})
+    assert result.pdfa and result.withheld == () and result.path == out
+    with pikepdf.open(out) as pdf:
+        assert pdf.open_metadata().pdfa_status == "2B"
+    assert_secret_out(out, 1)
+    assert "98765" in page_text(out, 1)  # page 2 was not blanked
+    for index in (0, 1):  # the page images are unchanged
+        assert ImageChops.difference(render_gray(src, index), render_gray(out, index)) \
+            .getbbox() is None
+
+
+@needs_tesseract
+def test_page_without_its_area_gets_no_text_layer(tmp_path):
+    src = sensitive_scan(tmp_path)
+    out = tmp_path / "o.pdf"
+    result = add_text_layer(src, out, blank={0: None})
+    assert result.withheld == ()  # meant: the export lists it as "Hassas alan bulunamadı"
+    assert page_text(out, 0).strip() == "" and pdftotext(out, 1).strip() == ""
+    assert "98765" in page_text(out, 1) and PUBLIC[0].split()[-1] in page_text(out, 1)
+
+
+@needs_tesseract
+def test_failed_graft_withholds_the_page_never_the_full_text(tmp_path, monkeypatch):
+    from evrakci.pipeline.ocr import textlayer
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("bozuk")
+
+    monkeypatch.setattr(textlayer, "_graft", broken)
+    out = tmp_path / "o.pdf"
+    result = add_text_layer(sensitive_scan(tmp_path), out, blank={0: [SECRET_BOX]})
+    assert result.withheld == (0,)
+    assert page_text(out, 0).strip() == ""
+    assert "98765" in page_text(out, 1)
+
+
+@needs_tesseract
+def test_misplaced_paint_withholds_the_page(tmp_path, monkeypatch):
+    from evrakci.pipeline.ocr import textlayer
+
+    monkeypatch.setattr(textlayer, "_to_user", lambda page, box: (0.0, 0.0, 1.0, 1.0))
+    out = tmp_path / "o.pdf"
+    result = add_text_layer(sensitive_scan(tmp_path), out, blank={0: [SECRET_BOX]})
+    assert result.withheld == (0,) and page_text(out, 0).strip() == ""
+
+
+@needs_tesseract
+def test_text_left_after_withholding_writes_nothing(tmp_path, monkeypatch):
+    from evrakci.pipeline.ocr import textlayer
+
+    monkeypatch.setattr(textlayer, "_ocr_forms", lambda page: [])  # nothing can be emptied
+    out = tmp_path / "o.pdf"
+    with pytest.raises(EngineUnavailable, match="Hassas alan"):
+        add_text_layer(sensitive_scan(tmp_path), out, blank={0: [SECRET_BOX]})
+    assert not out.exists()
+
+
+@needs_tesseract
+def test_blanking_with_pdfa_fallback(tmp_path, monkeypatch):
+    real = ocrmypdf.ocr
+
+    def no_pdfa(*args, **kwargs):
+        if kwargs["output_type"].startswith("pdfa"):
+            return ocrmypdf.ExitCode.pdfa_conversion_failed
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(ocrmypdf, "ocr", no_pdfa)
+    out = tmp_path / "o.pdf"
+    result = add_text_layer(sensitive_scan(tmp_path), out, blank={0: [SECRET_BOX]})
+    assert not result.pdfa and "PDF/A" in result.note and result.withheld == ()
+    assert_secret_out(out, 1)
+
+
+def test_empty_blank_changes_nothing(tmp_path, monkeypatch):
+    from evrakci.pipeline.ocr import textlayer
+
+    calls = []
+    monkeypatch.setattr(textlayer, "find_tesseract", lambda: tmp_path)
+    monkeypatch.setattr(textlayer, "_add_layer", lambda *args: calls.append(args) or "sonuç")
+    assert add_text_layer(tmp_path / "a.pdf", tmp_path / "b.pdf", blank={}) == "sonuç"
+    assert calls[0][1] == tmp_path / "b.pdf"

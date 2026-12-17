@@ -2,12 +2,14 @@ import shutil
 
 import openpyxl
 import pytest
+from conftest import needs_tesseract
 from fakes import make_pdf, qr_page, text_page
 
 from evrakci.pipeline.exporting import ExportError, export_job, may_delete_after_export
-from evrakci.pipeline.ocr.engine import EngineUnavailable
+from evrakci.pipeline.ocr.engine import EngineUnavailable, Word
 from evrakci.pipeline.ocr.textlayer import TextLayerResult
 from evrakci.pipeline.store import JobStore
+from evrakci.pipeline.templates.model import Anchor, Section, Template
 
 
 class Ok:
@@ -173,3 +175,110 @@ def test_plan_names_equals_the_names_export_job_writes(tmp_path):
     assert planned[0].name_note == "Dosya adı kısaltıldı (klasör yolu uzun)"
     assert planned[1].name_note.startswith("Ad çakışması")
     assert len({p.name for p in result.paths}) == 3
+
+
+# -- "Hassas alan": sensitive areas kept out of the text layer ---------------------------------
+
+class LabelPages(Ok):
+    """Page words per call, in order: the label on some pages, nothing on others."""
+
+    def __init__(self, *pages):
+        self.pages = list(pages)
+
+    def read_page(self, image):
+        found = self.pages.pop(0)
+        if isinstance(found, Exception):
+            raise found
+        return [Word("Gizli", (300, 400, 420, 440), 0.9)] if found else []
+
+
+def sensitive_template():
+    t = Template(id="t1", name="Hassas")
+    t.add_variable("Kod")
+    t.add_section("Kod", Section(1, (0.0, 0.0, 210.0, 297.0), sensitive=True,
+                                 anchor=Anchor(["Gizli"], None, (1.0, -1.0, 80.0, 6.0))))
+    return t
+
+
+def _sensitive_job(tmp_path):
+    store, job = _job(tmp_path)
+    job.apply_template(job.ordered_page_ids(), "t1")
+    return store, job
+
+
+def _recording(seen, withheld=()):
+    def layer(src, dst, tessdata=None, **kwargs):
+        seen.append(kwargs.get("blank"))
+        shutil.copy(src, dst)
+        return TextLayerResult(dst, True, None, withheld)
+    return layer
+
+
+def test_sensitive_area_goes_to_the_layer_and_a_missing_label_is_a_check(tmp_path):
+    store, job = _sensitive_job(tmp_path)
+    seen = []
+    result = export_job(job, store.batch_files(job), {"t1": sensitive_template()},
+                        tmp_path / "out", engine=LabelPages(True, False),
+                        add_layer=_recording(seen))
+    first, second = seen
+    assert list(first) == [0] and len(first[0]) == 1
+    x0, y0, x1, y1 = first[0][0]
+    assert x0 <= 420 < x1 and y0 < 400 < y1  # the value region right of the label, padded
+    assert second == {0: None}
+    assert "Hassas alan bulunamadı: sayfa 1" not in result.items[0].checks
+    assert "Hassas alan bulunamadı: sayfa 1" in result.items[1].checks
+    assert not may_delete_after_export(result)
+    sheet = openpyxl.load_workbook(tmp_path / "out" / "index.xlsx")["Belgeler"]
+    assert "Hassas alan bulunamadı: sayfa 1" in " ".join(
+        str(cell.value) for row in sheet.iter_rows(min_row=3) for cell in row)
+
+
+def test_a_failed_look_for_the_label_withholds_the_page(tmp_path):
+    store, job = _sensitive_job(tmp_path)
+    seen = []
+    result = export_job(job, store.batch_files(job), {"t1": sensitive_template()},
+                        tmp_path / "out", engine=LabelPages(EngineUnavailable("x"), True),
+                        add_layer=_recording(seen))
+    assert seen[0] == {0: None} and "Hassas alan bulunamadı: sayfa 1" in result.items[0].checks
+
+
+def test_withheld_pages_are_listed_as_checks(tmp_path):
+    store, job = _sensitive_job(tmp_path)
+    result = export_job(job, store.batch_files(job), {"t1": sensitive_template()},
+                        tmp_path / "out", engine=LabelPages(True, True),
+                        add_layer=_recording([], withheld=(0,)))
+    assert all("metin katmanı eklenmedi: sayfa 1" in item.checks for item in result.items)
+
+
+def test_no_sensitive_section_passes_no_blank(tmp_path):
+    store, job = _sensitive_job(tmp_path)
+    t = Template(id="t1", name="Düz")
+    t.add_variable("Kod")
+    seen = []
+    export_job(job, store.batch_files(job), {"t1": t}, tmp_path / "out", engine=Ok(),
+               add_layer=_recording(seen))
+    assert seen == [None, None]
+
+
+@needs_tesseract
+def test_export_keeps_a_sensitive_value_out_of_the_searchable_text(tmp_path):
+    from fakes import a4_300, page_text
+
+    from evrakci.pipeline.ocr.tesseract import default_engine
+
+    page = a4_300([("Örnek Kayıt Şişli 2026", (20, 30)), ("Parola: Kasımpatı 98765", (20, 60)),
+                   ("Defter Merkez 4321", (20, 90))])
+    pdf = make_pdf(tmp_path / "in.pdf", [page], dpi=300)
+    store = JobStore(tmp_path / "jobs")
+    job = store.create_job("İş", [pdf])
+    job.apply_template(job.ordered_page_ids(), "t1")
+    t = Template(id="t1", name="Hassas")
+    t.add_variable("Kod")
+    t.add_section("Kod", Section(1, (0.0, 0.0, 210.0, 297.0), sensitive=True,
+                                 anchor=Anchor(["Parola"], None, (1.0, -1.0, 120.0, 8.0))))
+    result = export_job(job, store.batch_files(job), {"t1": t}, tmp_path / "out",
+                        engine=default_engine())
+    text = page_text(result.paths[0], 0)
+    assert "98765" not in text and "Kasımpatı" not in text
+    assert "4321" in text and "2026" in text
+    assert not any("Hassas" in c or "metin katmanı" in c for c in result.items[0].checks)

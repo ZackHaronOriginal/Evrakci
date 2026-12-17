@@ -7,11 +7,14 @@ import os
 import shutil
 import tempfile
 import threading
+from collections.abc import Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
 import ocrmypdf
+import pikepdf
+import pypdfium2 as pdfium
 from ocrmypdf import exceptions
 
 from evrakci.pipeline.ocr.engine import EngineUnavailable
@@ -23,6 +26,8 @@ from evrakci.pipeline.ocr.tesseract import (
     find_tesseract,
     prepare_tessdata,
 )
+from evrakci.pipeline.pdfium_lock import PDFIUM_LOCK
+from evrakci.pipeline.render import DPI
 
 PDFA_FALLBACK_NOTE = "PDF/A doğrulanamadı; normal PDF yazıldı"
 
@@ -38,6 +43,15 @@ class TextLayerResult:
     path: Path
     pdfa: bool
     note: str | None = None
+    # Pages (from 0) left without a text layer because their sensitive areas could not be
+    # blanked safely.
+    withheld: tuple[int, ...] = ()
+
+
+Box = tuple[int, int, int, int]
+# Per page (from 0): the areas to keep out of the text layer, in pixels of the page as
+# displayed at `render.DPI`; None keeps the whole page out.
+Blank = Mapping[int, Sequence[Box] | None]
 
 
 def ascii_temp_dir(
@@ -118,12 +132,44 @@ def add_text_layer(
     tessdata: TessData | None = None,
     pdfa: bool = True,
     jobs: int | None = None,
+    blank: Blank | None = None,
 ) -> TextLayerResult:
+    """Add the text layer to `src`, written to `dst`.
+
+    `blank` keeps areas out of the text layer (section 4.2 of the label-reading design): the
+    page is OCR'd again from a copy with those areas painted white, and that text layer
+    replaces the page's own. The page image is never changed. A page that cannot be blanked
+    safely gets no text layer at all (listed in `withheld`); when even that cannot be made
+    sure, nothing is written to `dst` and EngineUnavailable is raised.
+    """
     src, dst = Path(src), Path(dst)
     if find_tesseract() is None:
         raise EngineUnavailable("Tesseract bulunamadı")
     tessdata = tessdata or default_tessdata()
     dst.parent.mkdir(parents=True, exist_ok=True)
+    if not blank:
+        return _add_layer(src, dst, tessdata, pdfa, jobs)
+    # The full text layer is only ever written to a private folder: `dst` gets the file
+    # after the sensitive areas are out, so no error or interruption can leave them in it.
+    work = Path(tempfile.mkdtemp(prefix="evrakci-hassas-"))
+    try:
+        full = work / "tam.pdf"
+        result = _add_layer(src, full, tessdata, pdfa, jobs)
+        try:
+            withheld = _keep_out(src, full, work, tessdata, jobs, blank)
+        except EngineUnavailable:
+            raise
+        except Exception as error:  # noqa: BLE001 - nothing reaches `dst`
+            raise EngineUnavailable(
+                f"Hassas alan metin katmanından çıkarılamadı: {src.name} ({error})") from error
+        shutil.move(full, dst)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    return TextLayerResult(dst, result.pdfa, result.note, withheld)
+
+
+def _add_layer(src: Path, dst: Path, tessdata: TessData, pdfa: bool,
+               jobs: int | None) -> TextLayerResult:
     try:
         if tessdata.folder is not None:
             prepare_tessdata(tessdata.folder)
@@ -156,3 +202,148 @@ def add_text_layer(
     except Exception as error:  # anything else inside OCRmyPDF/pikepdf: a clear Turkish message
         raise EngineUnavailable(f"Metin katmanı eklenemedi: {src.name} ({error})") from error
     return TextLayerResult(dst, pdfa=pdfa)
+
+
+BLANK_CHECK_DPI = 100  # the painted copy is rendered at this resolution to check the paint
+OCR_FORM_PREFIX = "/OCR-"  # OCRmyPDF draws its text layer as a form XObject with this prefix
+
+
+def _keep_out(src: Path, full: Path, work: Path, tessdata: TessData, jobs: int | None,
+              blank: Blank) -> tuple[int, ...]:
+    """Take the blanked areas out of `full`'s text layer, in place. Returns the pages that
+    got no text layer although only some areas were meant to be left out."""
+    with pikepdf.open(full) as pdf:
+        count = len(pdf.pages)
+    pages = sorted(index for index, boxes in blank.items()
+                   if 0 <= index < count and (boxes is None or len(boxes)))
+    boxed = [index for index in pages if blank[index] is not None]
+    withhold = [index for index in pages if blank[index] is None]
+    try:
+        if boxed:
+            painted, ocred = work / "boyali.pdf", work / "boyali_ocr.pdf"
+            _paint_copy(src, painted, boxed, blank)
+            code = _run(painted, ocred, tessdata, "pdf", jobs)
+            if code != ocrmypdf.ExitCode.ok:
+                raise EngineUnavailable(f"kod {code}")
+            _graft(full, ocred, boxed, work / "asili.pdf")
+        failed: list[int] = []
+    except Exception:  # noqa: BLE001 - any failure: those pages get no text layer
+        failed = boxed
+    if withhold or failed:
+        _withhold(full, sorted({*withhold, *failed}), work / "bos.pdf")
+    return tuple(failed)
+
+
+def _to_user(page: pikepdf.Page, box: Box, dpi: int = DPI) -> tuple[float, ...]:
+    """A box in pixels of the displayed page (its /Rotate applied) in the page's own
+    coordinates: x0, y0, width, height."""
+    scale = 72 / dpi
+    left, bottom, right, top = (float(v) for v in page.cropbox)
+    rotate = int(page.obj.get("/Rotate", 0)) % 360
+    points = []
+    for u, v in ((box[0] * scale, box[1] * scale), (box[2] * scale, box[3] * scale)):
+        if rotate == 90:
+            points.append((left + v, bottom + u))
+        elif rotate == 180:
+            points.append((right - u, bottom + v))
+        elif rotate == 270:
+            points.append((right - v, top - u))
+        else:
+            points.append((left + u, top - v))
+    xs, ys = [p[0] for p in points], [p[1] for p in points]
+    return min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys)
+
+
+def _paint_copy(src: Path, painted: Path, pages: list[int], blank: Blank) -> None:
+    """A PDF of `pages` of `src`, with their blank areas painted white on top; checked by
+    rendering it."""
+    with pikepdf.open(src) as pdf, pikepdf.new() as out:
+        for index in pages:
+            out.pages.append(pdf.pages[index])
+        for page, index in zip(out.pages, pages, strict=True):
+            rects = b"".join(b"%.3f %.3f %.3f %.3f re\n" % _to_user(page, box)
+                             for box in blank[index])
+            page.contents_add(out.make_stream(b"q\n"), prepend=True)
+            page.contents_add(out.make_stream(b"Q\nq 1 g\n" + rects + b"f\nQ\n"))
+        out.save(painted)
+    with PDFIUM_LOCK:
+        document = pdfium.PdfDocument(str(painted))
+        try:
+            for number, index in enumerate(pages):
+                page = document[number]
+                try:
+                    image = page.render(scale=BLANK_CHECK_DPI / 72,
+                                        grayscale=True).to_pil().convert("L")
+                finally:
+                    page.close()
+                for box in blank[index]:
+                    x0, y0, x1, y1 = (round(v * BLANK_CHECK_DPI / DPI) for v in box)
+                    inner = (x0 + 1, y0 + 1, x1 - 1, y1 - 1)
+                    if inner[0] < inner[2] and inner[1] < inner[3]:
+                        if image.crop(inner).getextrema()[0] < 250:
+                            raise ValueError("hassas alan boyanamadı")
+        finally:
+            document.close()
+
+
+def _ocr_forms(page: pikepdf.Page) -> list[tuple[pikepdf.Name, pikepdf.Object]]:
+    resources = page.obj.get("/Resources")
+    xobjects = resources.get("/XObject") if resources is not None else None
+    if xobjects is None:
+        return []
+    return [(name, value) for name, value in xobjects.items()
+            if str(name).startswith(OCR_FORM_PREFIX)]
+
+
+def _page_texts(path: Path, pages: list[int]) -> list[str]:
+    with PDFIUM_LOCK:
+        document = pdfium.PdfDocument(str(path))
+        try:
+            texts = []
+            for index in pages:
+                page = document[index]
+                try:
+                    textpage = page.get_textpage()
+                    texts.append(" ".join(textpage.get_text_range().split()))
+                    textpage.close()
+                finally:
+                    page.close()
+            return texts
+        finally:
+            document.close()
+
+
+def _graft(full: Path, ocred: Path, pages: list[int], temp: Path) -> None:
+    """Put the text layer of the painted copy (page n of `ocred` is page `pages[n]`) in place
+    of `full`'s own; done only when every page then has exactly the painted copy's text."""
+    with pikepdf.open(full) as pdf, pikepdf.open(ocred) as painted:
+        for number, index in enumerate(pages):
+            mine, theirs = _ocr_forms(pdf.pages[index]), _ocr_forms(painted.pages[number])
+            if len(mine) != 1 or len(theirs) != 1:
+                raise ValueError("metin katmanı beklenen biçimde değil")
+            (name, form), (_, other) = mine[0], theirs[0]
+            if any(abs(float(a) - float(b)) > 1 for a, b in zip(form.BBox, other.BBox,
+                                                                  strict=True)):
+                raise ValueError("metin katmanının boyutu farklı")
+            pdf.pages[index].obj.Resources.XObject[name] = pdf.copy_foreign(other)
+        pdf.save(temp)
+    if _page_texts(temp, pages) != _page_texts(ocred, list(range(len(pages)))):
+        raise ValueError("hassas alan metin katmanından çıkarılamadı")
+    os.replace(temp, full)
+
+
+def _withhold(full: Path, pages: list[int], temp: Path) -> None:
+    """Empty the text layer of `pages`; raises EngineUnavailable when any text is left."""
+    try:
+        with pikepdf.open(full) as pdf:
+            for index in pages:
+                for _, form in _ocr_forms(pdf.pages[index]):
+                    form.write(b"")
+            pdf.save(temp)
+        left = any(_page_texts(temp, pages))
+    except Exception as error:  # noqa: BLE001
+        raise EngineUnavailable(f"Hassas alan metin katmanından çıkarılamadı ({error})") \
+            from error
+    if left:
+        raise EngineUnavailable("Hassas alan metin katmanından çıkarılamadı.")
+    os.replace(temp, full)

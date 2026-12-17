@@ -17,6 +17,8 @@ from evrakci.pipeline.ocr.metrics import normalize
 from evrakci.pipeline.render import DPI, mm_box_to_pixels
 from evrakci.pipeline.templates.label_lists import resolved_labels
 from evrakci.pipeline.templates.locate import (
+    Box,
+    LabelMatch,
     Line,
     find_label,
     strip_region,
@@ -28,7 +30,7 @@ from evrakci.pipeline.templates.shapes import matches, shape_suggestion
 from evrakci.pipeline.templates.values import SectionReading, VariableValue, strip_suffix
 
 __all__ = ["NO_PAGE", "OUTSIDE", "ExampleWeakness", "SectionReading", "VariableValue",
-           "flagged_count", "read_document", "tried", "weakest_examples"]
+           "flagged_count", "read_document", "sensitive_regions", "tried", "weakest_examples"]
 
 NO_PAGE = "Bu örnekte böyle bir sayfa yok. Kutunun sayfasını değiştirin."
 OUTSIDE = "Kutu sayfanın dışında. Kutuyu sayfa içine taşıyın."
@@ -46,6 +48,24 @@ EDIT_PENALTY = 0.1  # per edit the label match was off
 REPEAT_FACTOR = 0.9  # the label appears more than once in the search area
 
 
+def _find(section: Section, page: Image.Image, lines: list[Line], labels: list[str],
+          template: Template) -> LabelMatch | None:
+    search = mm_box_to_pixels(section.box_mm, page.size)
+    return find_label(lines, labels, search, template.equivalents) if search else None
+
+
+def _value_box(section: Section, match: LabelMatch, page: Image.Image) -> Box | None:
+    """The pixel area a label section's value is read from: its value region, or strip."""
+    anchor = section.anchor
+    gray = page.convert("L")
+    if anchor.strip:
+        region = value_region(match, anchor, page.size)
+        if region is not None:
+            region = strip_region(gray, match, region, round(anchor.gap_mm / 25.4 * DPI))
+        return region
+    return value_region(match, anchor, page.size, gray=gray)
+
+
 def _read_label(section: Section, number: int, page: Image.Image, lines: list[Line],
                 template: Template, engine: OcrEngine, lists) -> SectionReading:
     anchor = section.anchor
@@ -55,17 +75,10 @@ def _read_label(section: Section, number: int, page: Image.Image, lines: list[Li
         labels = list(anchor.labels)
         if not labels:
             return SectionReading(number, "", 0.0, str(error))
-    search = mm_box_to_pixels(section.box_mm, page.size)
-    match = find_label(lines, labels, search, template.equivalents) if search else None
+    match = _find(section, page, lines, labels, template)
     if match is None:
         return SectionReading(number, "", 0.0, "Etiket bulunamadı: " + ", ".join(labels))
-    gray = page.convert("L")
-    if anchor.strip:
-        region = value_region(match, anchor, page.size)
-        if region is not None:
-            region = strip_region(gray, match, region, round(anchor.gap_mm / 25.4 * DPI))
-    else:
-        region = value_region(match, anchor, page.size, gray=gray)
+    region = _value_box(section, match, page)
     result = engine.read_region(page.crop(region)) if region is not None else None
     text = normalize(result.text).lstrip(LEADING_DEBRIS) if result is not None else ""
     if not text:
@@ -148,6 +161,51 @@ def read_document(
                 "", 0.0, None, True, clean(suggestion, variable.strip_suffixes), tuple(readings)
             )
     return values
+
+
+SENSITIVE_PAD_MM = 1.0  # a sensitive area is widened by this much, so no letter is cut in two
+
+
+def sensitive_regions(
+    template: Template,
+    page_count: int,
+    page_image: Callable[[int], Image.Image],
+    engine: OcrEngine,
+    lists=None,
+) -> dict[int, list[Box] | None]:
+    """The areas of the template's sensitive ("Hassas alan") sections, per page (from 0), in
+    pixels of the page image, found as when reading: the label, then its value region or
+    strip. A page whose label was not found (or could not be looked for) maps to None: its
+    area is unknown. Pages with nothing to keep out are left out."""
+    found: dict[int, list[Box] | None] = {}
+    lines: dict[int, list[Line]] = {}
+    for variable in template.variables:
+        for section in variable.sections:
+            index = _page_index(section, page_count) if section.sensitive else None
+            if index is None or (index in found and found[index] is None):
+                continue
+            try:
+                page = page_image(index)
+                if index not in lines:
+                    lines[index] = text_lines(engine.read_page(page))
+                try:
+                    labels = resolved_labels(section.anchor, lists if lists is not None else {})
+                except TemplateError:
+                    labels = list(section.anchor.labels)
+                match = _find(section, page, lines[index], labels, template) if labels else None
+                region = _value_box(section, match, page) if match is not None else None
+            except Exception:  # noqa: BLE001 - the area is unknown: the page is withheld
+                match = None
+            if match is None:
+                found[index] = None
+                continue
+            boxes = found.setdefault(index, [])
+            if region is not None:
+                pad = round(SENSITIVE_PAD_MM / 25.4 * DPI)
+                boxes.append((max(0, region[0] - pad), max(0, region[1] - pad),
+                              min(page.width, region[2] + pad),
+                              min(page.height, region[3] + pad)))
+    return {index: boxes for index, boxes in found.items() if boxes is None or boxes}
 
 
 def tried(value: VariableValue) -> bool:

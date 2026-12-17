@@ -101,6 +101,7 @@ evrakci ayirac ayirac.pdf --adet 10                 # QR ayıraç sayfaları yaz
 evrakci is olustur "Seçim 2026" tarama1.pdf tarama2.pdf   # iş numarasını yazar
 evrakci is filtre <no> 1-40 2                       # 1-40. sayfalar: her 2 sayfa bir belge
 evrakci is kes <no> 57                              # 57. sayfanın önüne ek kesim
+evrakci is kesim-onayla <no> 57                      # 57. sayfadaki belirsiz kesimi onayla
 evrakci is goster <no>                              # belgeleri listele
 evrakci is disa-aktar <no> --cikti cikti            # her belge için ayrı PDF
 ```

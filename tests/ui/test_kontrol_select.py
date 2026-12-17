@@ -315,3 +315,32 @@ def test_menu_bar_entries_that_would_do_nothing_are_dimmed(qtbot, tmp_path):
     screen.timeline.select_rows(0, 0, 0)
     screen.sync_availability()
     assert araclar()["kontrol.filtre_kaldir"].isEnabled()
+
+
+def _menu_texts(screen, row):
+    screen._context_menu(screen.timeline.page_rect(row).center())
+    texts = [a.text() for a in screen.menu.actions()]
+    screen.menu.close()
+    return texts
+
+
+def test_kesimi_onayla_is_in_the_menu_only_on_an_uncertain_page_and_is_undoable(qtbot, tmp_path):
+    from evrakci.pipeline.job import GroupMark
+    window = _window(qtbot, tmp_path)
+    screen = window.kontrol
+    job = screen.controller.job
+    pid = job.ordered_page_ids()[5]
+    job.group_marks[pid] = GroupMark("benzer", "x", True)
+    screen.controller._documents = screen.controller._kinds = None
+    _go(window, 4)
+    assert "Kesimi onayla" not in _menu_texts(screen, 4)
+    _go(window, 5)
+    texts = _menu_texts(screen, 5)
+    assert "Kesimi onayla" in texts  # exactly this text: no access key
+    screen.confirm_cut()
+    assert job.group_marks[pid] == GroupMark("onaylandi", "x", True)
+    assert "Kesimi onayla" not in _menu_texts(screen, 5)
+    assert evaluate(job, Criterion("kesim", {})).page_ids == ()
+    screen.controller.undo()
+    assert job.group_marks[pid] == GroupMark("benzer", "x", True)
+    assert evaluate(job, Criterion("kesim", {})).page_ids == (pid,)

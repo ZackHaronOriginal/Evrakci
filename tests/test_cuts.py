@@ -138,3 +138,69 @@ def test_a_template_removed_makes_the_unread_values_check_go_away():
     assert plan_export(job, templates)[0].checks == ["değerler okunmadı"]
     job.remove_template(["a/0", "a/1"])
     assert plan_export(job, templates)[0].checks == []
+
+
+# -- confirming an uncertain mark (I9) -----------------------------------------------------------
+def test_confirming_a_flagged_cut_keeps_the_cut_and_drops_the_flag():
+    import pytest
+    from test_plan import make_job, plan_of, roundtrip  # noqa: F401
+
+    from evrakci.pipeline.export import plan_export
+    from evrakci.pipeline.job import GroupMark
+    from evrakci.pipeline.select import Criterion, evaluate
+
+    job = job_from_kinds({"a": "ppppp"})
+    job.group_marks["a/2"] = GroupMark("benzer", "ayrıntı", True)
+    assert any("belirsiz kesim" in i.checks for i in plan_export(job, {}))
+    assert evaluate(job, Criterion("kesim", {})).page_ids == ("a/2",)
+    job.confirm_mark("a/2")
+    assert job.group_marks["a/2"] == GroupMark("onaylandi", "ayrıntı", True)
+    assert ids(compute_documents(job)) == [["a/0", "a/1"], ["a/2", "a/3", "a/4"]]
+    assert not any("belirsiz kesim" in i.checks for i in plan_export(job, {}))
+    assert evaluate(job, Criterion("kesim", {})).page_ids == ()
+    with pytest.raises(ValueError):
+        job.confirm_mark("a/2")  # nothing uncertain is left on it
+    with pytest.raises(ValueError):
+        job.confirm_mark("a/3")  # never marked
+
+
+def test_confirming_a_flagged_non_cut_clears_the_flag_and_it_survives_a_save():
+    from evrakci.pipeline.job import GroupMark, job_from_dict, job_to_dict
+    from evrakci.pipeline.select import Criterion, evaluate
+
+    job = job_from_kinds({"a": "ppppp"})
+    job.group_marks["a/2"] = GroupMark("karisik", "x", False)
+    job.confirm_mark("a/2")
+    assert job.group_marks["a/2"] == GroupMark("onaylandi", "x", False)
+    assert len(compute_documents(job)) == 1
+    assert evaluate(job, Criterion("kesim", {})).page_ids == ()
+    assert job_from_dict(job_to_dict(job)).group_marks["a/2"] == job.group_marks["a/2"]
+
+
+def test_a_later_plan_does_not_bring_a_confirmed_flag_back(tmp_path):
+    from test_plan import make_job, plan_of, roundtrip
+
+    from evrakci.pipeline.plan import apply_plan
+
+    job, template = make_job(["AAAA", "AAAA", "AAAB", "AAAA"])  # a "benzer" non-cut at page 3
+    apply_plan(job, template, roundtrip(plan_of(job, template), tmp_path))
+    assert job.group_marks["a/2"].reason == "benzer"
+    job.confirm_mark("a/2")
+    plan = roundtrip(plan_of(job, template), tmp_path)
+    assert apply_plan(job, template, plan).uncertain == 0
+    assert job.group_marks["a/2"].reason == "onaylandi" and not job.group_marks["a/2"].cut
+
+
+def test_a_later_plan_keeps_a_confirmed_cut(tmp_path):
+    from test_plan import make_job, plan_of, roundtrip
+
+    from evrakci.pipeline.plan import apply_plan
+
+    job, template = make_job(["AAAA"] * 2 + ["BBBB"] * 2 + ["AAAA"] * 2)
+    apply_plan(job, template, roundtrip(plan_of(job, template), tmp_path))
+    assert job.group_marks["a/4"].reason == "tekrar"
+    job.confirm_mark("a/4")
+    result = apply_plan(job, template, roundtrip(plan_of(job, template), tmp_path))
+    assert result.uncertain == 0
+    assert job.group_marks["a/4"].reason == "onaylandi" and job.group_marks["a/4"].cut
+    assert [len(d.page_ids) for d in compute_documents(job)] == [2, 2, 2]

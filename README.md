@@ -147,6 +147,7 @@ evrakci ayirac ayirac.pdf --adet 10                 # print QR separator sheets
 evrakci is olustur "Seçim 2026" tarama1.pdf tarama2.pdf   # prints the job id
 evrakci is filtre <id> 1-40 2                       # pages 1-40: every 2 pages is a document
 evrakci is kes <id> 57                              # extra cut before page 57
+evrakci is kesim-onayla <id> 57                      # confirm the uncertain cut before page 57
 evrakci is goster <id>                              # list the documents
 evrakci is disa-aktar <id> --cikti cikti            # one PDF per document
 ```

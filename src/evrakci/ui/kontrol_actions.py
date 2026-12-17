@@ -186,6 +186,11 @@ def context_menu(screen, action: Callable[[str], QAction], parent: QWidget) -> Q
     menu.addAction(_dimmed(screen, "kontrol.filtre_kaldir", menu, screen.can_remove_filter()))
     menu.addAction(action("kontrol.degere_gore_bol"))
     menu.addSeparator()
+    if screen.can_confirm_cut():  # only where a page carries an uncertain mark
+        confirm = QAction("Kesimi onayla", menu)  # no access key: every letter is taken
+        confirm.setIcon(make_icon("circle-check"))
+        confirm.triggered.connect(lambda *_: screen.confirm_cut())
+        menu.addAction(confirm)
     menu.addAction(action("kontrol.belgeyi_sec"))
     menu.addAction(_without_access_key(screen, action("kontrol.sec"), menu))  # S is Sayfayı sil
     if screen.can_show_restore_empty():

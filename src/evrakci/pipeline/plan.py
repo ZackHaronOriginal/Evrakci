@@ -13,7 +13,14 @@ from datetime import datetime
 from pathlib import Path
 
 from evrakci.pipeline.cuts import compute_documents
-from evrakci.pipeline.job import UNCERTAIN_REASONS, GroupMark, Job, job_state, parse_page_id
+from evrakci.pipeline.job import (
+    STAFF_REASONS,
+    UNCERTAIN_REASONS,
+    GroupMark,
+    Job,
+    job_state,
+    parse_page_id,
+)
 from evrakci.pipeline.naming import build_name
 from evrakci.pipeline.review import store_reading
 from evrakci.pipeline.runs import RANGE_EDGE_DETAIL, propose_groups, vote
@@ -26,7 +33,7 @@ __all__ = ["ApplyResult", "PlanError", "apply_plan", "build_plan", "read_plan", 
 FORMAT = "evrakci-plan"
 VERSION = 1
 _VALUE_STARTS = ("degisti", "karisik", "elle", "tekrar", "okunamadi")
-_KEPT_MARKS = (*UNCERTAIN_REASONS, "kaldirildi")
+_KEPT_MARKS = (*UNCERTAIN_REASONS, "kaldirildi", "onaylandi")
 
 
 class PlanError(Exception):
@@ -132,7 +139,7 @@ def read_plan(path: Path) -> dict:
 def _staff_only(job: Job) -> Job:
     """The job as staff left it: marks made by an earlier grouping are replaced by a plan."""
     staff = {pid: mark for pid, mark in job.group_marks.items()
-             if mark.reason in ("elle", "kaldirildi")}
+             if mark.reason in STAFF_REASONS}
     return dataclasses.replace(job, group_marks=staff)
 
 

@@ -17,7 +17,7 @@ from PIL import Image
 
 from evrakci.pipeline.cuts import Document, compute_documents, cut_kinds
 from evrakci.pipeline.firms import PageKeys, RoleValue, link_firms, place
-from evrakci.pipeline.job import GroupMark, Job
+from evrakci.pipeline.job import STAFF_REASONS, GroupMark, Job
 from evrakci.pipeline.ocr.engine import EngineUnavailable, OcrEngine
 from evrakci.pipeline.templates.keys import compare_key, distance
 from evrakci.pipeline.templates.model import Template, template_revision
@@ -171,7 +171,7 @@ def _segments(job: Job, page_ids: Sequence[str]) -> list[tuple[str, list[str]]]:
     wanted = set(page_ids)
     # Marks made by an earlier grouping are replaced, so they are not boundaries; staff's are.
     staff = {pid: mark for pid, mark in job.group_marks.items()
-             if mark.reason in ("elle", "kaldirildi")}
+             if mark.reason in STAFF_REASONS}
     job = dataclasses.replace(job, group_marks=staff)
     kinds = cut_kinds(job)
     segments = []
@@ -200,7 +200,8 @@ class _Grouping:
         self.names = {v.key: v.name for v in template.variables}
         self.key_vars = {v.key for v in template.group_keys()}
         self.removed = {pid for pid, mark in job.group_marks.items()
-                        if mark.reason == "kaldirildi"}
+                        if mark.reason == "kaldirildi"
+                        or (mark.reason == "onaylandi" and not mark.cut)}
         self.seen: dict[int, list[str]] = {}  # firm -> first pages of its documents so far
 
     def keys(self, pid: str) -> dict[str, tuple[str, str]]:

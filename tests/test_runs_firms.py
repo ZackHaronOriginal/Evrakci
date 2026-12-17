@@ -293,6 +293,19 @@ def test_staff_marks_survive_recomputation_unchanged():
     assert job.group_marks["a/2"] == GroupMark("elle", "", True)
 
 
+def test_confirmed_marks_survive_recomputation():
+    template = make_template()
+    job = job_with(template, [A, A, A, A, B, B])
+    job.group_marks["a/4"] = GroupMark("onaylandi", "personel", True)  # a confirmed cut
+    job.group_marks["a/2"] = GroupMark("onaylandi", "personel", False)  # a confirmed non-cut
+    for _ in range(2):
+        groups = groups_of(job, template)
+        assert shape(groups) == [[0, 1, 2, 3], [4, 5]]
+        assert groups[0].marks["a/2"] == GroupMark("onaylandi", "personel", False)
+        assert groups[1].start == "elle"
+        assert not any(m.reason in UNCERTAIN_REASONS for g in groups for m in g.marks.values())
+
+
 def test_same_input_twice_gives_identical_groups():
     template = make_template()
     pages = [A, {YENI: "ALFA LTD"}, None, B, {SICIL: "1111", VKN: "9"}, B, A, {VKN: "9"}]

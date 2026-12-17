@@ -29,6 +29,7 @@ from PySide6.QtWidgets import QMenu, QSplitter, QVBoxLayout, QWidget
 
 from evrakci.pipeline.cuts import template_by_page
 from evrakci.pipeline.export import plan_export
+from evrakci.pipeline.job import UNCERTAIN_REASONS
 from evrakci.pipeline.select import (
     Criterion,
     combine,
@@ -450,6 +451,25 @@ class KontrolScreen(SavedFiltersMixin, QWidget):
 
     def can_remove_template(self) -> bool:
         return bool(self._templated(self._pages(self.selected_ids())))
+
+    def _uncertain_ids(self) -> list[str]:
+        marks = self.controller.job.group_marks
+        return [pid for pid in self._pages(self.selected_ids())
+                if (mark := marks.get(pid)) is not None and mark.reason in UNCERTAIN_REASONS]
+
+    def can_confirm_cut(self) -> bool:
+        return bool(self._uncertain_ids())
+
+    def confirm_cut(self) -> None:
+        """Kesimi onayla: the selected pages' uncertain marks are checked; the cut stays."""
+        ids = self._uncertain_ids()
+        if not ids:
+            self.controller.status.emit("Seçili sayfalarda onaylanacak belirsiz kesim yok.")
+            return
+        if self.controller.confirm_marks(ids):
+            text = ("Kesim onaylandı" if len(ids) == 1 else f"{len(ids)} kesim onaylandı")
+            self._remember("circle-check", text)
+            self._toast(f"{text}.")
 
     def can_show_restore_empty(self) -> bool:
         return self.controller.job.drop_empty

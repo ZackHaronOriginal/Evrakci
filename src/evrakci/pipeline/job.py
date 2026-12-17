@@ -59,10 +59,13 @@ class ValueSource:
 
 
 # Why a page was marked uncertain by content grouping (GroupMark.reason); the other reasons are
-# "elle" (staff added the cut) and "kaldirildi" (staff removed it). "aralik": a plan's range began
+# "elle" (staff added the cut), "kaldirildi" (staff removed it) and "onaylandi" (staff checked a
+# flagged mark and kept it as it is; it keeps the mark's `cut` and is never uncertain again).
+# "aralik": a plan's range began
 # inside a document, so the plan cut there without knowing the pages before it. "tekrar": a firm
 # that already had a document earlier in the range starts another one.
 UNCERTAIN_REASONS = ("karisik", "benzer", "tek_sayfa", "okunamadi", "aralik", "tekrar")
+STAFF_REASONS = ("elle", "kaldirildi", "onaylandi")  # a regrouping keeps these marks
 
 
 @dataclass(frozen=True)
@@ -205,6 +208,14 @@ class Job:
             raise ValueError(f"cut already at {pid}")
         else:
             self.manual_cuts.add(pid)
+
+    def confirm_mark(self, pid: str) -> None:
+        """Staff checked the uncertain mark on `pid`: its cut (or its not cutting) stays, the flag
+        goes, and a later grouping keeps it so. Raises ValueError if the page has no such mark."""
+        mark = self.group_marks.get(self._check(pid))
+        if mark is None or mark.reason not in UNCERTAIN_REASONS:
+            raise ValueError(f"no uncertain mark at {pid}")
+        self.group_marks[pid] = GroupMark("onaylandi", mark.detail, mark.cut)
 
     def remove_cut(self, pid: str) -> None:
         """Remove the cut before `pid` (a manual one and a value cut on it go together)."""

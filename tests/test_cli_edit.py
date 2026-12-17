@@ -284,3 +284,26 @@ def test_remove_filter_on_pages_without_a_filter_says_so_and_saves_nothing(
     capsys.readouterr()
     assert run("is", "filtre-kaldir", job_id, "1-4") == 0
     assert "Filtre kaldırıldı, 2 sayfa." in capsys.readouterr().out
+
+
+def test_confirm_cut_command(tmp_path, capsys):
+    from evrakci.pipeline.job import GroupMark
+    from evrakci.pipeline.store import JobStore
+
+    run, job_id = setup_job(tmp_path, capsys, [text_page()] * 4)
+    store = JobStore(tmp_path / "kok")
+    job = store.load(job_id)
+    pid = job.page_at(3)
+    job.group_marks[pid] = GroupMark("benzer", "x", True)
+    store.save(job)
+    assert run("is", "kesim-onayla", job_id, "3") == 0
+    assert "Kesim onaylandı: sayfa 3" in capsys.readouterr().out
+    saved = store.load(job_id).group_marks[pid]
+    assert (saved.reason, saved.cut) == ("onaylandi", True)
+    assert run("is", "kesim-onayla", job_id, "3") == 2  # nothing uncertain is left
+    assert run("is", "kesim-onayla", job_id, "2") == 2
+    assert run("is", "kesim-onayla", job_id, "9") == 2
+    err = capsys.readouterr().err
+    assert "Bu sayfada belirsiz kesim yok: 3" in err and "Sayfa yok: 9" in err
+    assert run("is", "--help") == 0
+    assert "kesim-onayla" in capsys.readouterr().out

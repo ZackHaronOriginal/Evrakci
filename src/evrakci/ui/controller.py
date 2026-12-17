@@ -33,6 +33,8 @@ def _turkish(error: Exception) -> str:
         return f"Bulunamadı: {text}"
     if "already cuts" in text or "cut already" in text:
         return "Bu sayfanın önünde zaten bir kesim var."
+    if "no uncertain mark" in text:
+        return "Bu sayfada onaylanacak belirsiz bir kesim yok."
     if "no cut" in text:
         return "Bu sayfanın önünde kaldırılacak kesim yok."
     if "every_n" in text:
@@ -184,6 +186,10 @@ class JobController(QObject):
 
     def remove_cut(self, pid: str) -> bool:
         return self._edit("Kesimi kaldır", lambda j: j.remove_cut(pid))
+
+    def confirm_marks(self, page_ids: Iterable[str]) -> bool:
+        ids = list(page_ids)
+        return self._edit("Kesimi onayla", lambda j: [j.confirm_mark(pid) for pid in ids])
 
     def apply_template(self, page_ids: Iterable[str], template_id: str) -> bool:
         ids = list(page_ids)

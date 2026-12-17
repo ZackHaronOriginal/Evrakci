@@ -458,6 +458,18 @@ def cut(args: argparse.Namespace, store: JobStore) -> int:
     return 0
 
 
+def confirm_cut(args: argparse.Namespace, store: JobStore) -> int:
+    job = load_job(store, args.id)
+    pid = page_id_at(job, args.sayfa)
+    try:
+        job.confirm_mark(pid)
+    except ValueError:
+        raise UserError(f"Bu sayfada belirsiz kesim yok: {args.sayfa}") from None
+    store.save(job)
+    print(f"Kesim onaylandı: sayfa {args.sayfa}")
+    return 0
+
+
 def edit_page(args: argparse.Namespace, store: JobStore) -> int:
     job = load_job(store, args.id)
     pid = page_id_at(job, args.sayfa)
@@ -1012,6 +1024,11 @@ def add_commands(commands: argparse._SubParsersAction) -> None:
     p.add_argument("sayfa", type=int, metavar="SAYFA", help="sayfa numarası")
     p.add_argument("--kaldir", action="store_true", help="kesimi kaldırır")
     p.set_defaults(handler=cut)
+
+    p = job_commands.add_parser("kesim-onayla", help="bir sayfadaki belirsiz kesimi onaylar")
+    p.add_argument("id", help="iş numarası")
+    p.add_argument("sayfa", type=int, metavar="SAYFA", help="sayfa numarası")
+    p.set_defaults(handler=confirm_cut)
 
     p = job_commands.add_parser("sayfa", help="bir sayfayı siler, geri alır veya döndürür")
     p.add_argument("id", help="iş numarası")

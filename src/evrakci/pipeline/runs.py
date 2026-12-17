@@ -1,4 +1,4 @@
-"""Content-based grouping: read one value set per page, cut where the keys change, then vote.
+"""Content-based grouping: read one value set per page, cut where the firm changes, then vote.
 
 Pure data work: `read_pages` is the only part that touches images (through the callbacks it is
 given); `propose_groups` and `vote` work on `Job.page_values` alone.
@@ -16,11 +16,13 @@ import pypdfium2 as pdfium
 from PIL import Image
 
 from evrakci.pipeline.cuts import Document, compute_documents, cut_kinds
+from evrakci.pipeline.firms import PageKeys, RoleValue, link_firms, place
 from evrakci.pipeline.job import GroupMark, Job
 from evrakci.pipeline.ocr.engine import EngineUnavailable, OcrEngine
 from evrakci.pipeline.templates.keys import compare_key, distance
 from evrakci.pipeline.templates.model import Template, template_revision
 from evrakci.pipeline.templates.read import read_document
+from evrakci.pipeline.templates.shapes import matches
 from evrakci.pipeline.templates.values import SectionReading, VariableValue, strip_suffix
 
 __all__ = [
@@ -103,25 +105,64 @@ def failed_text(job: Job, failed: Mapping[str, str]) -> str:
 @dataclass(frozen=True)
 class Group:
     page_ids: tuple[str, ...]
-    start: str  # what started it: an existing cut kind, "degisti" / "karisik", or "aralik"
+    # what started it: an existing cut kind, "degisti" / "karisik" / "tekrar" / "okunamadi",
+    # or "aralik"
+    start: str
     marks: Mapping[str, GroupMark]
+    firm: int | None = None  # the same number for documents of one firm (1: the first seen)
 
 
-_VALUE_CUTS = ("degisti", "karisik")
 RANGE_EDGE_DETAIL = "Aralık burada başlıyor"  # the detail of an "aralik" mark
 
 
-class _Run:
-    """A group being built: its pages and the comparison keys seen so far per key variable."""
+def _role_values(job: Job, template: Template, pid: str) -> tuple[RoleValue, ...]:
+    """The page's values of the variables with a role (key or firm name). A flagged value
+    offers its suggestion or best reading, which may only look a firm up."""
+    values = job.page_values.get(pid, {})
+    found = []
+    for variable in template.variables:
+        value = values.get(variable.key)
+        if value is None or not (variable.group_key or variable.firm_name):
+            continue
+        text = value.value
+        if value.flagged:
+            read = [r for r in value.readings if r.text]
+            text = value.suggestion or (max(read, key=lambda r: r.confidence).text
+                                        if read else "")
+        if text:
+            found.append(RoleValue(variable.key, variable.firm_name, text, value.confidence,
+                                   value.flagged, matches(text, variable.shapes)))
+    return tuple(found)
 
-    def __init__(self, start: str) -> None:
+
+def _trusted_values(job: Job, template: Template, pid: str) -> dict[str, tuple[str, str]]:
+    """The trusted role values of a page as {variable key: (comparison key, raw text)}."""
+    values = job.page_values.get(pid, {})
+    trusted = {}
+    for variable in template.variables:
+        value = values.get(variable.key)
+        if (value is None or value.flagged or not value.value
+                or not (variable.group_key or variable.firm_name)
+                or value.confidence < template.min_confidence
+                or not matches(value.value, variable.shapes)):
+            continue
+        ck = compare_key(value.value, template.equivalents)
+        if ck:
+            trusted[variable.key] = (ck, value.value)
+    return trusted
+
+
+class _Run:
+    """A document being built: its firm, pages and the comparison keys seen per variable."""
+
+    def __init__(self, start: str, firm: int | None) -> None:
         self.start = start
+        self.firm = firm
         self.pids: list[str] = []
         self.counts: dict[str, Counter[str]] = {}
         self.raw: dict[tuple[str, str], str] = {}  # first raw text seen for a comparison key
 
-    def add(self, pid: str, keys: Mapping[str, tuple[str, str]]) -> None:
-        self.pids.append(pid)
+    def count(self, keys: Mapping[str, tuple[str, str]]) -> None:
         for var, (ck, raw) in keys.items():
             self.counts.setdefault(var, Counter())[ck] += 1
             self.raw.setdefault((var, ck), raw)
@@ -130,29 +171,15 @@ class _Run:
         counter = self.counts.get(var)
         return counter.most_common(1)[0][0] if counter else None  # first seen wins a tie
 
-    def leaders(self) -> dict[str, str]:
-        return {var: lead for var in self.counts if (lead := self.leading(var)) is not None}
-
-    def absorb(self, other: _Run) -> None:
-        self.pids += other.pids
-        for var, counter in other.counts.items():
-            self.counts.setdefault(var, Counter()).update(counter)
-        for key, raw in other.raw.items():
-            self.raw.setdefault(key, raw)
-
-
-def _page_keys(job: Job, template: Template, pid: str) -> dict[str, tuple[str, str]]:
-    """The readable key values of a page as {variable key: (comparison key, raw text)}."""
-    values = job.page_values.get(pid, {})
-    keys = {}
-    for variable in template.group_keys():
-        value = values.get(variable.key)
-        if value is None or value.flagged or not value.value:
-            continue
-        ck = compare_key(value.value, template.equivalents)
-        if ck:
-            keys[variable.key] = (ck, value.value)
-    return keys
+    def differences(self, values: Mapping[str, tuple[str, str]],
+                    names: Mapping[str, str]) -> str:
+        """"Name: leading / read" for each variable whose value is not the run's leading one."""
+        parts = []
+        for var, (ck, raw) in values.items():
+            lead = self.leading(var)
+            if lead is not None and lead != ck:
+                parts.append(f"{names[var]}: {self.raw[(var, lead)]} / {raw}")
+        return "; ".join(parts)
 
 
 def _segments(job: Job, page_ids: Sequence[str]) -> list[tuple[str, list[str]]]:
@@ -177,72 +204,114 @@ def _segments(job: Job, page_ids: Sequence[str]) -> list[tuple[str, list[str]]]:
     return segments
 
 
-def _walk(job: Job, template: Template, start: str, pages: list[str],
-          marks: dict[str, GroupMark]) -> list[_Run]:
-    names = {v.key: v.name for v in template.group_keys()}
-    runs = [_Run(start)]
-    removed = {pid for pid, mark in job.group_marks.items() if mark.reason == "kaldirildi"}
-    if start == "aralik":
-        marks[pages[0]] = GroupMark("aralik", RANGE_EDGE_DETAIL, True)
-    for pid in pages:
-        keys = _page_keys(job, template, pid)
-        run = runs[-1]
-        equal, within, beyond = [], [], []
-        for var, (ck, _) in keys.items():
-            lead = run.leading(var)
-            if lead is None:
-                continue
-            gap = distance(lead, ck)
-            bucket = equal if gap == 0 else within if gap <= template.group_tolerance else beyond
-            bucket.append(var)
-        if not keys:
-            if pid != pages[0]:
-                marks[pid] = GroupMark("okunamadi", "", False)
-        elif beyond or within:
-            detail = "; ".join(
-                f"{names[var]}: {run.raw[(var, run.leading(var))]} / {keys[var][1]}"
-                for var in beyond + within
-            )
-            if beyond and pid not in removed:
-                reason = "karisik" if equal else "degisti"
-                marks[pid] = GroupMark(reason, detail, True)
-                run = _Run(reason)
-                runs.append(run)
-            else:
-                marks[pid] = GroupMark("benzer", detail, False)
-        if pid in removed and not (start == "aralik" and pid == pages[0]):
-            marks[pid] = job.group_marks[pid]  # staff said "same document here": it stays
-        run.add(pid, keys)
-    return _fold_single_pages(runs, marks)
+class _Grouping:
+    """Cuts one range into documents by firm (spec 2026-12-17 section 13.1)."""
 
+    def __init__(self, job: Job, template: Template, segments) -> None:
+        self.job, self.template = job, template
+        pids = [pid for _, pages in segments for pid in pages]
+        self.links = link_firms([PageKeys(pid, _role_values(job, template, pid)) for pid in pids],
+                                template.group_tolerance, template.equivalents,
+                                template.min_confidence)
+        self.trusted = {pid: _trusted_values(job, template, pid) for pid in pids}
+        self.names = {v.key: v.name for v in template.variables}
+        self.key_vars = {v.key for v in template.group_keys()}
+        self.removed = {pid for pid, mark in job.group_marks.items()
+                        if mark.reason == "kaldirildi"}
+        self.seen: dict[int, list[str]] = {}  # firm -> first pages of its documents so far
 
-def _fold_single_pages(runs: list[_Run], marks: dict[str, GroupMark]) -> list[_Run]:
-    """A one-page group between two value cuts whose neighbours agree is one misread page."""
-    i = 1
-    while i < len(runs) - 1:
-        before, middle, after = runs[i - 1], runs[i], runs[i + 1]
-        if (len(middle.pids) == 1 and middle.start in _VALUE_CUTS and after.start in _VALUE_CUTS
-                and before.leaders() and before.leaders() == after.leaders()):
-            pid = middle.pids[0]
-            marks[pid] = GroupMark("tek_sayfa", marks[pid].detail, False)
-            marks.pop(after.pids[0], None)
-            before.absorb(middle)
-            before.absorb(after)
-            del runs[i:i + 2]
+    def keys(self, pid: str) -> dict[str, tuple[str, str]]:
+        return {var: kv for var, kv in self.trusted[pid].items() if var in self.key_vars}
+
+    def segment(self, start: str, pages: list[str]) -> list[tuple[_Run, dict[str, GroupMark]]]:
+        placement = place(pages, self.links, self.template.group_tolerance)
+        firm_of = dict(zip(pages, placement.firms, strict=True))
+        runs = [_Run(start, None)]
+        for pid in pages:
+            firm, run = firm_of[pid], runs[-1]
+            if run.firm is None:
+                run.firm = firm
+            elif firm not in (None, run.firm) and pid not in self.removed:
+                runs.append(_Run("", firm))  # (on a "kaldirildi" page staff said: no cut)
+            runs[-1].pids.append(pid)
+        marks: dict[str, GroupMark] = {}
+        if start == "aralik":
+            marks[pages[0]] = GroupMark("aralik", RANGE_EDGE_DETAIL, True)
+        for i, run in enumerate(runs):
+            if i:
+                run.start = self._cut(runs, i, firm_of, marks)
+            self._page_marks(run, pages[0], placement.unplaced, marks)
+            if run.firm is not None:
+                self.seen.setdefault(run.firm, []).append(run.pids[0])
+        for pid in pages:
+            if pid in self.removed and not (start == "aralik" and pid == pages[0]):
+                marks[pid] = self.job.group_marks[pid]  # staff's "no cut here" stays
+        return [(run, marks) for run in runs]
+
+    def _intrusion(self, runs: list[_Run], i: int, firm_of: Mapping[str, int | None]) -> bool:
+        """Run i is one page with a trusted key of another firm between two runs of one firm."""
+        if not 0 < i < len(runs) - 1 or runs[i - 1].firm != runs[i + 1].firm:
+            return False
+        own = [pid for pid in runs[i].pids if firm_of[pid] == runs[i].firm]
+        return len(own) == 1 and own[0] in self.links.strong
+
+    def _cut(self, runs: list[_Run], i: int, firm_of: Mapping[str, int | None],
+             marks: dict[str, GroupMark]) -> str:
+        """Why run i starts (a value cut): its mark goes on its first page."""
+        run, before = runs[i], runs[i - 1]
+        pid = run.pids[0]
+        for j in (i, i - 1):
+            if self._intrusion(runs, j, firm_of):
+                outer, inner = runs[j - 1].firm, runs[j].firm
+                detail = (f"{self.links.labels[outer]} firmasının sayfaları arasında "
+                          f"{self.links.labels[inner]} firmasının anahtarı var")
+                marks[pid] = GroupMark("karisik", detail, True)
+                return "karisik"
+        detail = before.differences(self.trusted[pid], self.names)
+        if pid in self.links.conflicts:
+            reason = "karisik"
+            detail = self.links.conflicts[pid] + (f" ({detail})" if detail else "")
+        elif pid in self.links.loose_keys:
+            reason = "okunamadi"
+        elif run.firm in self.seen:
+            reason = "tekrar"
+            positions = sorted(self.job.position_of(p) for p in self.seen[run.firm])
+            detail = f"Bu firma daha önce de geçti: s. {', '.join(map(str, positions))}"
         else:
-            i += 1
-    return runs
+            reason = "degisti"
+        marks[pid] = GroupMark(reason, detail, True)
+        return reason
+
+    def _page_marks(self, run: _Run, first: str, unplaced: frozenset[str],
+                    marks: dict[str, GroupMark]) -> None:
+        """The marks of the run's pages that carry no cut mark, and the run's values."""
+        links = self.links
+        for pid in run.pids:
+            unread = pid in links.loose_keys or not self.trusted[pid]
+            if pid in marks:
+                pass  # a cut mark
+            elif pid in links.conflicts:
+                marks[pid] = GroupMark("karisik", links.conflicts[pid], False)
+            elif pid in unplaced or (pid != first and unread):
+                marks[pid] = GroupMark("okunamadi", "", False)
+            elif benzer := run.differences(self.keys(pid), self.names):
+                marks[pid] = GroupMark("benzer", benzer, False)
+            run.count(self.trusted[pid])
 
 
 def propose_groups(job: Job, template: Template, page_ids: Sequence[str]) -> list[Group]:
-    """Group the pages by their key values (spec section 5). Existing document starts inside
-    the range are hard boundaries; nothing is read here (see `read_pages`)."""
+    """Group the pages by firm along the creation order (spec 2026-12-17 section 13.1).
+    Existing document starts inside the range are hard boundaries; nothing is read here (see
+    `read_pages`). Groups are numbered by firm in order of first appearance."""
+    segments = _segments(job, page_ids)
+    grouping = _Grouping(job, template, segments)
+    built = [item for start, pages in segments for item in grouping.segment(start, pages)]
+    numbers: dict[int, int] = {}
     groups = []
-    for start, pages in _segments(job, page_ids):
-        marks: dict[str, GroupMark] = {}
-        for run in _walk(job, template, start, pages, marks):
-            groups.append(Group(tuple(run.pids), run.start,
-                                {pid: marks[pid] for pid in run.pids if pid in marks}))
+    for run, marks in built:
+        firm = None if run.firm is None else numbers.setdefault(run.firm, len(numbers) + 1)
+        groups.append(Group(tuple(run.pids), run.start,
+                            {pid: marks[pid] for pid in run.pids if pid in marks}, firm))
     return groups
 
 
@@ -258,10 +327,13 @@ def _best(readings: list[SectionReading]) -> SectionReading:
 
 
 def _vote_variable(template: Template, values: list[VariableValue],
-                   strip: bool = False) -> Vote | None:
+                   strip: bool = False, shapes: Sequence[str] = ()) -> Vote | None:
     texts: dict[str, list[SectionReading]] = {}  # comparison key -> unflagged readings
     flagged: list[SectionReading] = []
     of = 0
+    # Readings that fit no shape do not count when one does (spec 2026-12-17 section 5.2).
+    fitting = any(not v.flagged and v.value and matches(v.value, shapes) for v in values)
+    misfit = bool(shapes) and not fitting  # none fits: the vote runs as before, flagged
     for value in values:
         if value.flagged:
             read = [r for r in value.readings if r.text] or (
@@ -275,6 +347,8 @@ def _vote_variable(template: Template, values: list[VariableValue],
                 flagged.append(best)
         elif value.value:
             of += 1
+            if fitting and not matches(value.value, shapes):
+                continue
             reading = SectionReading(
                 -1 if value.section is None else value.section, value.value, value.confidence)
             ck = compare_key(value.value, template.equivalents)
@@ -302,6 +376,8 @@ def _vote_variable(template: Template, values: list[VariableValue],
         best = max(tied, key=lambda r: r.confidence)
         return Vote(VariableValue("", 0.0, None, True, best.text, candidates), support, of)
     winner = shown(top)
+    if misfit:
+        return Vote(VariableValue("", 0.0, None, True, winner.text, candidates), support, of)
     section = winner.section if winner.section >= 0 else None
     return Vote(VariableValue(winner.text, mean(r.confidence for r in top), section, False, "",
                               candidates), support, of)
@@ -313,7 +389,7 @@ def vote(template: Template, page_values: Sequence[Mapping[str, VariableValue]])
     result = {}
     for variable in template.variables:
         values = [pv[variable.key] for pv in page_values if variable.key in pv]
-        outcome = _vote_variable(template, values, variable.strip_suffixes)
+        outcome = _vote_variable(template, values, variable.strip_suffixes, variable.shapes)
         if outcome is not None:
             result[variable.key] = outcome
     return result

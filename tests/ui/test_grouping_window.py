@@ -222,10 +222,10 @@ def test_the_kesim_row_counts_and_selects_the_marked_pages(qtbot, tmp_path):
     assert name.replace("\u00a0", " ") == "Benzer değer, 1 sayfa"
     assert dialog.kesim_count.text().endswith("3\u00a0sayfa")
     assert dialog.criterion().params == {
-        "reasons": ["karisik", "benzer", "tek_sayfa", "okunamadi", "aralik"]}
+        "reasons": ["karisik", "benzer", "tek_sayfa", "okunamadi", "aralik", "tekrar"]}
     dialog.kesim_boxes["karisik"].setChecked(False)
     dialog.kesim_boxes["tek_sayfa"].setChecked(False)
-    assert dialog.criterion().params == {"reasons": ["benzer", "okunamadi", "aralik"]}
+    assert dialog.criterion().params == {"reasons": ["benzer", "okunamadi", "aralik", "tekrar"]}
     assert dialog._counts["kesim"].text() == "2"
     window.kontrol.select_matching(dialog.criterion())
     assert sorted(window.kontrol._chosen_ids()) == ["a/2", "a/5"]

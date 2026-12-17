@@ -123,12 +123,17 @@ def test_flagged_value_counts_as_unreadable():
     assert groups[0].marks["a/1"].reason == "okunamadi"
 
 
-def test_single_misread_page_folded_tek_sayfa():
+def test_single_trusted_other_key_is_cut_around_and_flagged_karisik():
+    # Spec 2026-12-17 section 13.1: a trusted key of another firm between two pages of one firm
+    # is cut around (both cuts karisik), never folded silently into the firm (was tek_sayfa).
     template = make_template()
     groups = groups_of(job_with(["AAA", "AAA", "AAA", "BBB", "AAA", "AAA"], template), template)
-    assert shape(groups) == [["0", "1", "2", "3", "4", "5"]]
-    assert groups[0].marks["a/3"] == GroupMark("tek_sayfa", "VKN: AAA / BBB", False)
-    assert "a/4" not in groups[0].marks
+    assert shape(groups) == [["0", "1", "2"], ["3"], ["4", "5"]]
+    detail = "AAA firmasının sayfaları arasında BBB firmasının anahtarı var"
+    assert groups[1].marks["a/3"] == GroupMark("karisik", detail, True)
+    assert groups[2].marks["a/4"] == GroupMark("karisik", detail, True)
+    assert [g.start for g in groups] == ["start", "karisik", "karisik"]
+    assert [g.firm for g in groups] == [1, 2, 1]
 
 
 def test_one_page_group_at_the_end_is_not_folded():

@@ -60,8 +60,9 @@ class ValueSource:
 
 # Why a page was marked uncertain by content grouping (GroupMark.reason); the other reasons are
 # "elle" (staff added the cut) and "kaldirildi" (staff removed it). "aralik": a plan's range began
-# inside a document, so the plan cut there without knowing the pages before it.
-UNCERTAIN_REASONS = ("karisik", "benzer", "tek_sayfa", "okunamadi", "aralik")
+# inside a document, so the plan cut there without knowing the pages before it. "tekrar": a firm
+# that already had a document earlier in the range starts another one.
+UNCERTAIN_REASONS = ("karisik", "benzer", "tek_sayfa", "okunamadi", "aralik", "tekrar")
 
 
 @dataclass(frozen=True)

@@ -356,3 +356,52 @@ def test_a_variable_blank_on_every_page_is_stored_as_read_and_unreadable():
     assert not needs_reading(job, document, template)
     checks = plan_export(job, {template.id: template})[0].checks
     assert not any("okunmadı" in check for check in checks)
+
+
+# -- firm numbers (spec 2026-12-17 section 13.1) ---------------------------------------------------
+
+def test_plan_numbers_firms_by_first_appearance():
+    job, template = make_job(["AAAA"] * 2 + ["BBBB"] * 3 + ["AAAA"] * 2)
+    plan = plan_of(job, template)
+    assert [g["firm"] for g in plan["groups"]] == [1, 2, 1]
+    assert [g["start"] for g in plan["groups"]] == ["start", "degisti", "tekrar"]
+
+
+def test_a_tekrar_start_is_applied_as_a_machine_cut_not_a_staff_one(tmp_path):
+    job, template = make_job(["AAAA"] * 2 + ["BBBB"] * 3 + ["AAAA"] * 2)
+    apply_plan(job, template, roundtrip(plan_of(job, template), tmp_path))
+    assert job.group_marks["a/5"] == GroupMark("tekrar", "Bu firma daha önce de geçti: s. 1",
+                                               True)
+    assert shape(job) == [["0", "1"], ["2", "3", "4"], ["5", "6"]]
+
+
+def test_a_document_without_a_firm_gets_a_number_of_its_own():
+    job, template = make_job([None, None, None])
+    plan = plan_of(job, template)
+    assert [g["firm"] for g in plan["groups"]] == [1]
+
+
+def test_a_plan_without_firm_numbers_still_applies():
+    job, template = make_job(["AAAA"] * 2 + ["BBBB"] * 2)
+    plan = plan_of(job, template)
+    for group in plan["groups"]:
+        del group["firm"]
+    assert apply_plan(job, template, plan).documents == 2
+
+
+@pytest.mark.parametrize("firm", ["1", True, 1.5, [1]])
+def test_a_firm_number_that_is_not_an_integer_is_refused(firm):
+    job, template = make_job(["AAAA"] * 2 + ["BBBB"] * 2)
+    plan = plan_of(job, template)
+    plan["groups"][1]["firm"] = firm
+    with pytest.raises(PlanError, match="firma numarası"):
+        apply_plan(job, template, plan)
+    assert not job.group_marks
+
+
+def test_plan_variables_show_the_firm_name_role():
+    job, template = make_job(["AAAA"])
+    template.set_firm_name("Ünvan", True)
+    plan = plan_of(job, template)
+    title = template.variables[1].key
+    assert plan["variables"][title] == {"name": "Ünvan", "group_key": False, "firm_name": True}

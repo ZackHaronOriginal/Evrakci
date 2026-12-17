@@ -234,6 +234,10 @@ class Variable:
     group_key: bool = False  # a different value on a page starts a new document
     shapes: list[str] = field(default_factory=list)  # masks the value must match (empty: none)
     strip_suffixes: bool = False  # remove the template's listed suffixes from the stored value
+    firm_name: bool = False  # "Firma adı": names a firm; places and links pages by name
+
+
+_BOTH_ROLES = "Bir değişken hem gruplama anahtarı hem firma adı olamaz."
 
 
 @dataclass
@@ -369,10 +373,22 @@ class Template:
         del shapes[index]
 
     def set_group_key(self, name: str, on: bool) -> None:
-        self.variable(name).group_key = bool(on)
+        variable = self.variable(name)
+        if on and variable.firm_name:
+            raise TemplateError(_BOTH_ROLES)
+        variable.group_key = bool(on)
 
     def group_keys(self) -> list[Variable]:
         return [v for v in self.variables if v.group_key]
+
+    def set_firm_name(self, name: str, on: bool) -> None:
+        variable = self.variable(name)
+        if on and variable.group_key:
+            raise TemplateError(_BOTH_ROLES)
+        variable.firm_name = bool(on)
+
+    def firm_names(self) -> list[Variable]:
+        return [v for v in self.variables if v.firm_name]
 
     def add_equivalent(self, find: str, replace: str) -> None:
         if not isinstance(find, str) or not isinstance(replace, str):
@@ -481,6 +497,7 @@ def template_to_dict(template: Template) -> dict:
                 "name": v.name,
                 "required": v.required,
                 **({"group_key": True} if v.group_key else {}),
+                **({"firm_name": True} if v.firm_name else {}),
                 **({"shapes": list(v.shapes)} if v.shapes else {}),
                 **({"strip_suffixes": True} if v.strip_suffixes else {}),
                 "sections": [_section_to_dict(s) for s in v.sections],
@@ -540,6 +557,12 @@ def template_from_dict(data: dict) -> Template:
                 raise TemplateError(
                     "Şablon dosyası bozuk: gruplama anahtarı true veya false olmalı.")
             variable.group_key = group_key
+            firm_name = item.get("firm_name", False)
+            if not isinstance(firm_name, bool):
+                raise TemplateError("Şablon dosyası bozuk: firma adı true veya false olmalı.")
+            if firm_name and group_key:
+                raise TemplateError(_BOTH_ROLES)
+            variable.firm_name = firm_name
             strip = item.get("strip_suffixes", False)
             if not isinstance(strip, bool):
                 raise TemplateError(

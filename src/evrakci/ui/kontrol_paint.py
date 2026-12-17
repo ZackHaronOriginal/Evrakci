@@ -26,7 +26,7 @@ HAND_CUTS = ("manual", "deger")  # cuts drawn with the 2 px dotted lip, the tab 
 # Why content grouping marked a page (GroupMark.reason), for the tooltip and the page badge.
 MARK_WORDS = {"degisti": "Değer değişti", "karisik": "Değerler karışık",
               "benzer": "Benzer değer", "tek_sayfa": "Tek sayfa", "okunamadi": "Okunamadı",
-              "aralik": "Aralık sınırı"}
+              "aralik": "Aralık sınırı", "tekrar": "Tekrar eden firma"}
 BADGE = 18  # the uncertain-cut badge on a page corner
 TAB_SLANT = 8  # A .gtab clip-path: 8 px slants
 TAB_RADIUS = 3  # A .gtab::before border-radius 3px 3px 0 0

@@ -183,7 +183,7 @@ class SelectDialog(QDialog):
     FARKLI_BOXES = (("boyut", "Boyut"), ("yon", "Yön"))
     KESIM_WORDS = {"karisik": "Karışık anahtar", "benzer": "Benzer değer",
                    "tek_sayfa": "Tek sayfa", "okunamadi": "Okunamadı",
-                   "aralik": "Aralık sınırı"}  # by UNCERTAIN_REASONS
+                   "aralik": "Aralık sınırı", "tekrar": "Tekrar eden firma"}  # by UNCERTAIN_REASONS
     FARKLI_REFERENCES = (("is", "Bütün iş"), ("belge", "Her belge"))
     MODES = (("replace", "Seçimi değiştir"), ("add", "Seçime ekle"),
              ("within", "Seçimle kesiştir"))

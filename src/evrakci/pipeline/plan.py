@@ -25,7 +25,7 @@ __all__ = ["ApplyResult", "PlanError", "apply_plan", "build_plan", "read_plan", 
 
 FORMAT = "evrakci-plan"
 VERSION = 1
-_VALUE_STARTS = ("degisti", "karisik", "elle")
+_VALUE_STARTS = ("degisti", "karisik", "elle", "tekrar", "okunamadi")
 _KEPT_MARKS = (*UNCERTAIN_REASONS, "kaldirildi")
 
 
@@ -58,7 +58,8 @@ def build_plan(job: Job, template: Template, page_ids: Sequence[str],
         "created": datetime.now().isoformat(timespec="seconds"),
         "template": {"id": template.id, "name": template.name,
                      "revision": template_revision(template, lists)},
-        "variables": {v.key: {"name": v.name, "group_key": v.group_key}
+        "variables": {v.key: {"name": v.name, "group_key": v.group_key,
+                              **({"firm_name": True} if v.firm_name else {})}
                       for v in template.variables},
         "pages": [{
             "page": pid, "position": position[pid],
@@ -69,13 +70,18 @@ def build_plan(job: Job, template: Template, page_ids: Sequence[str],
         } for pid in plan_pages],
         "groups": [],
     }
+    firms: dict[tuple[str, int | None], int] = {}  # numbered by first appearance
     for number, group in enumerate(groups, 1):
+        # a document no page of which says its firm counts as a firm of its own
+        firm = firms.setdefault(("firm", group.firm) if group.firm is not None
+                                else ("document", number), len(firms) + 1)
         votes = vote(template, [job.page_values[p] for p in group.page_ids
                                 if p in job.page_values])
         by_name = {v.name: votes[v.key].value for v in template.variables if v.key in votes}
         name, _ = build_name(template.filename_pattern, by_name, required)
         plan["groups"].append({
             "number": number, "pages": list(group.page_ids), "start": group.start,
+            "firm": firm,
             "marks": [{"page": pid, "reason": mark.reason, "detail": mark.detail}
                       for pid, mark in group.marks.items()],
             "values": {key: {"value": _shown(v.value), "voted": _shown(v.value),
@@ -149,6 +155,9 @@ def _checked_groups(job: Job, template: Template, plan: dict,
         for pages, group in groups:
             if not pages or not all(isinstance(p, str) for p in pages):
                 raise PlanError("Plandaki her grupta en az bir sayfa olmalı.")
+            firm = group.get("firm")
+            if firm is not None and (isinstance(firm, bool) or not isinstance(firm, int)):
+                raise PlanError("Plandaki firma numarası bir tam sayı olmalı.")
             if not all(m["page"] in pages and isinstance(m["reason"], str)
                        for m in group.get("marks", [])):
                 raise PlanError("Plandaki bir işaret, grubunda olmayan bir sayfaya bağlı.")

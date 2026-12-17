@@ -22,7 +22,7 @@ from evrakci.pipeline.ocr.engine import EngineUnavailable, OcrEngine
 from evrakci.pipeline.ocr.metrics import edit_ops
 from evrakci.pipeline.templates.model import Template, template_revision, turkish_upper
 from evrakci.pipeline.templates.read import read_document
-from evrakci.pipeline.templates.values import SectionReading, VariableValue
+from evrakci.pipeline.templates.values import SectionReading, VariableValue, strip_suffix
 
 __all__ = [
     "RANGE_EDGE_DETAIL",
@@ -269,7 +269,8 @@ def _best(readings: list[SectionReading]) -> SectionReading:
     return max(readings, key=lambda r: r.confidence)
 
 
-def _vote_variable(template: Template, values: list[VariableValue]) -> Vote | None:
+def _vote_variable(template: Template, values: list[VariableValue],
+                   strip: bool = False) -> Vote | None:
     texts: dict[str, list[SectionReading]] = {}  # comparison key -> unflagged readings
     flagged: list[SectionReading] = []
     of = 0
@@ -279,7 +280,11 @@ def _vote_variable(template: Template, values: list[VariableValue]) -> Vote | No
                 [SectionReading(0, value.suggestion, 0.0)] if value.suggestion else [])
             if read:
                 of += 1
-                flagged.append(_best(read))
+                best = _best(read)
+                if strip:  # flagged readings are raw; stored values are already cleaned
+                    best = dataclasses.replace(
+                        best, text=strip_suffix(best.text, template.strip_suffixes))
+                flagged.append(best)
         elif value.value:
             of += 1
             reading = SectionReading(
@@ -320,7 +325,7 @@ def vote(template: Template, page_values: Sequence[Mapping[str, VariableValue]])
     result = {}
     for variable in template.variables:
         values = [pv[variable.key] for pv in page_values if variable.key in pv]
-        outcome = _vote_variable(template, values)
+        outcome = _vote_variable(template, values, variable.strip_suffixes)
         if outcome is not None:
             result[variable.key] = outcome
     return result

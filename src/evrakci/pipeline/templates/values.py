@@ -18,6 +18,7 @@ def strip_suffix(value: str, suffixes: Sequence[str]) -> str:
 
     Turkish case is ignored, spaces and `.,;:-` around the suffix are ignored, the longest
     suffix is tried first and only one is removed, once. A value that is only a suffix is kept.
+    Matching is by text, not by word (no word-boundary check, so OCR-glued words still clean).
     """
     text = value.rstrip(_EDGE)
     targets = sorted({turkish_upper(s.strip(_EDGE)) for s in suffixes if s.strip(_EDGE)},

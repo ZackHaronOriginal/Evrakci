@@ -111,3 +111,19 @@ def test_naming_uses_cleaned_value():
     values = read_by_name(t, 1, blank, engine)
     name, _ = build_name("{Ünvan}", values, set())
     assert name == "Gemlik Tekstil"
+
+
+def test_vote_of_flagged_pages_is_cleaned_only_when_opted_in():
+    from evrakci.pipeline.runs import vote
+    from evrakci.pipeline.templates.values import SectionReading, VariableValue
+
+    t = _template()
+
+    def flagged(text):
+        return VariableValue("", 0.0, None, True, text, (SectionReading(0, text, 0.4),))
+
+    page = {k: flagged("Gemlik Tekstil ŞUBESİ") for k in t.names_by_key()}
+    keys = {name: key for key, name in t.names_by_key().items()}
+    result = vote(t, [page, page])
+    assert result[keys["Ünvan"]].value.suggestion == "Gemlik Tekstil"
+    assert result[keys["Adres"]].value.suggestion == "Gemlik Tekstil ŞUBESİ"

@@ -144,6 +144,7 @@ class Variable:
     required: bool = False
     key: str = field(default_factory=new_key)  # permanent; renaming changes only the name
     group_key: bool = False  # a different value on a page starts a new document
+    shapes: list[str] = field(default_factory=list)  # masks the value must match (empty: none)
 
 
 @dataclass
@@ -262,6 +263,21 @@ class Template:
         index = self.saved_filters.index(item)
         self.saved_filters[index] = SavedFilter(new, item.kind, dict(item.params))
 
+    def add_shape(self, name: str, mask: str) -> None:
+        from evrakci.pipeline.templates.shapes import compile_shape
+        variable = self.variable(name)
+        compile_shape(mask)
+        mask = mask.strip()
+        if mask in variable.shapes:
+            raise TemplateError(f"Bu biçim zaten var: {mask}")
+        variable.shapes.append(mask)
+
+    def remove_shape(self, name: str, index: int) -> None:
+        shapes = self.variable(name).shapes
+        if not 0 <= index < len(shapes):
+            raise TemplateError(f"Biçim yok: {name} için {index + 1}. biçim")
+        del shapes[index]
+
     def set_group_key(self, name: str, on: bool) -> None:
         self.variable(name).group_key = bool(on)
 
@@ -326,6 +342,7 @@ def template_to_dict(template: Template) -> dict:
                 "name": v.name,
                 "required": v.required,
                 **({"group_key": True} if v.group_key else {}),
+                **({"shapes": list(v.shapes)} if v.shapes else {}),
                 "sections": [
                     {"page": s.page, "box_mm": list(s.box_mm), "example": s.example}
                     for s in v.sections
@@ -382,6 +399,8 @@ def template_from_dict(data: dict) -> Template:
                 raise TemplateError(
                     "Şablon dosyası bozuk: gruplama anahtarı true veya false olmalı.")
             variable.group_key = group_key
+            for mask in items(item.get("shapes", []), "biçimler"):
+                template.add_shape(variable.name, text(mask, "biçim"))
             for s in items(item.get("sections", []), "bölümler"):
                 if not isinstance(s, dict):
                     raise TemplateError("Şablon dosyası bozuk: bölüm bir nesne olmalı.")

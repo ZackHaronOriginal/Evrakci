@@ -170,3 +170,47 @@ def test_a_variable_with_no_box_is_not_counted_as_weak():
     nothing = VariableValue("", 0.0, None, True)  # no box: nothing was tried
     assert flagged_count({"k": nothing}) == 0
     assert weakest_examples({1: {"k": nothing}, 2: {}}) == []
+
+
+def _two_sections():
+    a = Section(1, (10.0, 10.0, 50.0, 20.0))
+    b = Section(1, (10.0, 10.0, 110.0, 20.0))
+    sizes = ((px(50) - px(10), px(20) - px(10)), (px(110) - px(10), px(20) - px(10)))
+    return a, b, sizes
+
+
+def test_reading_failing_every_shape_is_flagged_and_next_section_tried():
+    a, b, (sa, sb) = _two_sections()
+    t = template(a, b)
+    t.add_shape("Ünvan", "###")
+    t.add_shape("Ünvan", "####")
+    engine = SizeEngine({sa: ("12", 0.95), sb: ("1234", 0.90)})
+    value = read_by_name(t, 1, blank, engine)["Ünvan"]
+    assert value.value == "1234" and value.section == 1 and not value.flagged
+    assert value.readings[0].problem == "Biçime uymuyor: ###, ####"
+    assert engine.calls == 2
+
+
+def test_all_sections_failing_shapes_flags_with_shape_suggestion():
+    a, b, (sa, sb) = _two_sections()
+    t = template(a, b)
+    t.add_shape("Ünvan", "####")
+    engine = SizeEngine({sa: ("12O4", 0.95), sb: ("zz", 0.99)})
+    value = read_by_name(t, 1, blank, engine)["Ünvan"]
+    assert value.flagged and value.value == "" and value.suggestion == "1204"
+
+
+def test_failing_shapes_without_fix_keeps_best_reading_suggestion():
+    a, b, (sa, sb) = _two_sections()
+    t = template(a, b)
+    t.add_shape("Ünvan", "###")
+    engine = SizeEngine({sa: ("abc", 0.95)})
+    value = read_by_name(t, 1, blank, engine)["Ünvan"]
+    assert value.flagged and value.suggestion == "abc"
+
+
+def test_empty_shapes_change_nothing():
+    a, b, (sa, sb) = _two_sections()
+    engine = SizeEngine({sa: ("whatever", 0.95)})
+    value = read_by_name(template(a, b), 1, blank, engine)["Ünvan"]
+    assert value.value == "whatever" and not value.flagged and engine.calls == 1

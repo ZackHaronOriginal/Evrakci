@@ -16,6 +16,7 @@ from evrakci.pipeline.ocr.engine import OcrEngine
 from evrakci.pipeline.ocr.metrics import normalize
 from evrakci.pipeline.render import mm_box_to_pixels
 from evrakci.pipeline.templates.model import Section, Template
+from evrakci.pipeline.templates.shapes import matches, shape_suggestion
 from evrakci.pipeline.templates.values import SectionReading, VariableValue
 
 __all__ = ["NO_PAGE", "OUTSIDE", "ExampleWeakness", "SectionReading", "VariableValue",
@@ -59,9 +60,15 @@ def read_document(
                 readings.append(SectionReading(number, "", 0.0, OUTSIDE))
                 continue
             result = engine.read_region(page.crop(box))
-            reading = SectionReading(number, normalize(result.text), result.confidence)
+            text = normalize(result.text)
+            confident = bool(text) and result.confidence >= template.min_confidence
+            problem = None
+            if confident and not matches(text, variable.shapes):
+                confident = False
+                problem = "Biçime uymuyor: " + ", ".join(variable.shapes)
+            reading = SectionReading(number, text, result.confidence, problem)
             readings.append(reading)
-            if reading.text and reading.confidence >= template.min_confidence:
+            if confident:
                 chosen = reading
                 break
         if chosen is not None:
@@ -69,9 +76,15 @@ def read_document(
                 chosen.text, chosen.confidence, chosen.section, False, "", tuple(readings)
             )
         else:
-            best = max((r for r in readings if r.text), key=lambda r: r.confidence, default=None)
+            read = sorted((r for r in readings if r.text), key=lambda r: -r.confidence)
+            suggestion = read[0].text if read else ""
+            for r in read:
+                fixed = shape_suggestion(r.text, variable.shapes)
+                if fixed:
+                    suggestion = fixed
+                    break
             values[variable.key] = VariableValue(
-                "", 0.0, None, True, best.text if best else "", tuple(readings)
+                "", 0.0, None, True, suggestion, tuple(readings)
             )
     return values
 

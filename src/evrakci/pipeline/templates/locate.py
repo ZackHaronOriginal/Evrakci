@@ -26,6 +26,8 @@ STRIP_ROW_INK = 0.05  # a row belongs to the text line when this share of its wi
 STRIP_PAD_PX = 2
 
 
+UNDERLINE_SHARE = 0.08  # a column with fewer ink pixels than this share of a line: a rule
+STREAK_SHARE = 0.9  # a column inked over this share of the crop's height: a streak or border
 WRAP_LINES = 6  # lines a wrapped value may go on below its range
 PUNCTUATION_SHARE = 0.4  # an ink run narrower than this share of the label's height is a mark
 MIN_RIGHT_MM = 2.0  # the shortest Sağında range, so the range is never empty
@@ -316,9 +318,21 @@ def value_region(
     bottom = _wrapped_bottom(gray, match, box)
     if bottom > box[3]:  # the value goes on below: the whole range width, every line
         return box[0], box[1], box[2], bottom
-    cut = _first_wide_gap(_ink(gray, box).any(axis=0), _mm(anchor.gap_mm, dpi),
-                          round(PUNCTUATION_SHARE * match.line_height))
+    cut = _first_wide_gap(_text_columns(_ink(gray, box), match.line_height),
+                          _mm(anchor.gap_mm, dpi), round(PUNCTUATION_SHARE * match.line_height))
     return box if cut is None else (box[0], box[1], box[0] + cut, box[3])
+
+
+def _text_columns(ink: np.ndarray, line_height: int,
+                  tall: np.ndarray | None = None) -> np.ndarray:
+    """Columns of a binarised crop that hold text: a few ink pixels at least (an underline
+    is one thin run) and not inked from top to bottom (a scanner streak, a table border).
+    Streaks are judged on `tall` when given: a crop as tall as its text line is filled by
+    the text itself."""
+    least = max(1, round(UNDERLINE_SHARE * line_height))
+    tall = ink if tall is None else tall
+    streak = tall.sum(axis=0) >= STREAK_SHARE * max(1, tall.shape[0])
+    return (ink.sum(axis=0) >= least) & ~streak
 
 
 def _text_rows(ink: np.ndarray, least: int) -> np.ndarray:
@@ -387,7 +401,7 @@ def strip_region(gray: Image.Image, match: LabelMatch, region: Box, gap_px: int)
     first, last = _line_rows(rows, (label[1] + label[3]) // 2 - band[1], ink.shape[0])
     top = max(0, band[1] + first - STRIP_PAD_PX)
     bottom = min(gray.size[1], band[1] + last + STRIP_PAD_PX)
-    cut = _first_wide_gap(ink[first:last].any(axis=0), gap_px,
+    cut = _first_wide_gap(_text_columns(ink[first:last], match.line_height, ink), gap_px,
                           round(PUNCTUATION_SHARE * match.line_height))
     end = region[2] if cut is None else min(region[2], band[0] + cut + STRIP_PAD_PX)
     return region[0], top, end, bottom

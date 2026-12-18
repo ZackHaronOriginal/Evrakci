@@ -304,3 +304,14 @@ def test_a_value_does_not_run_into_the_next_labels_line():
     d.rectangle((1700, 300, 1703, 1200), fill=0)  # a scanner streak down the page
     region = value_region(m, anchor((1.0, -1.0, 100.0, 4.0)), img.size, DPI, img)
     assert region[3] == 400 + round(4 / 25.4 * DPI)
+
+
+def test_an_underline_or_a_streak_does_not_bridge_the_gap_to_the_next_column():
+    img, d = page()
+    m = match_at((300, 400, 600, 440))
+    d.rectangle((300, 441, 640, 443), fill=0)  # the label's underline, out to the colon
+    d.rectangle((650, 410, 900, 430), fill=0)  # the value
+    d.rectangle((1050, 300, 1053, 900), fill=0)  # a scanner streak in the gap
+    d.rectangle((1200, 410, 1400, 430), fill=0)  # a second column, far right
+    region = value_region(m, anchor((1.0, -1.0, 100.0, 6.0)), img.size, DPI, img)
+    assert region[2] < 1050

@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 
 from evrakci.pipeline.templates.keys import compare_key, distance
 
-__all__ = ["BRIDGE", "TWO_KEYS", "FirmLinks", "PageKeys", "Placement", "RoleValue",
+__all__ = ["BRIDGE", "NEAR_MISS", "TWO_KEYS", "FirmLinks", "PageKeys", "Placement", "RoleValue",
            "link_firms", "place"]
 
 TWO_KEYS = "Bu sayfada iki firmanın anahtarı var"
@@ -94,16 +94,17 @@ class _Links:
             node = self.parent[node]
         return node
 
-    def lookup(self, value: RoleValue, ck: str) -> int | None:
+    def lookup(self, value: RoleValue, ck: str, limit: int | None = None) -> int | None:
         """The node this comparison key is among the value's variable (all firm names count as
         one: the same name under "Ünvan" and "Eski ünvan" is one firm): the same text, else the
-        first one made within the tolerance."""
+        first one made within the tolerance (or `limit`)."""
+        limit = self.tolerance if limit is None else limit
         nodes = self.by_variable.get(_space(value), [])
         for known, node in nodes:
             if known == ck:
                 return node
         for known, node in nodes:
-            if distance(known, ck) <= self.tolerance:
+            if distance(known, ck) <= limit:
                 return node
         return None
 
@@ -140,6 +141,52 @@ class _Links:
 def _trusted(value: RoleValue, ck: str, min_confidence: float) -> bool:
     return (bool(ck) and not value.flagged and value.fits
             and value.confidence >= min_confidence)
+
+
+NEAR_MISS = 1  # a value that breaks its rules links only this many characters off
+
+
+def _look_up(links: _Links, state: dict[str, _Page],
+             loose: dict[str, list[tuple[RoleValue, str]]]) -> None:
+    """Untrusted values only look a group up; they never make one, so they never cut. A value
+    that fits its rules finds a trusted value within the tolerance, or the same value read
+    unsure on a page that is already placed (two pages agree). A value that breaks its rules
+    counts only when it is a near miss (NEAR_MISS) of either. Repeated until nothing moves:
+    a page placed this way lends its unsure values to the next."""
+    near = min(NEAR_MISS, links.tolerance)
+    agreed: list[tuple[str, str, int]] = []  # (node space, ck, node) of placed unsure values
+
+    def lend(pid: str) -> None:
+        agreed.extend((_space(value), ck, state[pid].anchor)
+                      for value, ck in loose.get(pid, []) if value.fits)
+
+    for pid in loose:
+        if state[pid].anchor is not None:
+            lend(pid)
+    moved = True
+    while moved:
+        moved = False
+        for pid, values in loose.items():
+            info = state[pid]
+            if info.anchor is not None:
+                continue
+            for want_name in (False, True):
+                groups = set()
+                for value, ck in values:
+                    if value.name != want_name:
+                        continue
+                    limit = links.tolerance if value.fits else near
+                    if (node := links.lookup(value, ck, limit)) is not None:
+                        groups.add(links.find(node))
+                    groups.update(links.find(node) for space, known, node in agreed
+                                  if space == _space(value)
+                                  and (known == ck if value.fits
+                                       else distance(known, ck) <= near))
+                if len(groups) == 1:
+                    info.anchor = groups.pop()
+                    info.looked_up = moved = True
+                    lend(pid)
+                    break
 
 
 def link_firms(pages: Sequence[PageKeys], tolerance: int,
@@ -207,17 +254,7 @@ def link_firms(pages: Sequence[PageKeys], tolerance: int,
             conflicts[page.page_id] = refused[0]
         if info.anchor is not None:
             links.pages[links.find(info.anchor)] += 1
-    for pid, values in loose.items():  # untrusted values only look a group up
-        info = state[pid]
-        if info.anchor is not None:
-            continue
-        for want_name in (False, True):
-            groups = {links.find(node) for value, ck in values if value.name == want_name
-                      if (node := links.lookup(value, ck)) is not None}
-            if len(groups) == 1:
-                info.anchor = groups.pop()
-                info.looked_up = True
-                break
+    _look_up(links, state, loose)
     keyed = any(links.keys.values())
     numbers: dict[int, int] = {}
     firms: dict[str, int | None] = {}

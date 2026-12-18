@@ -129,6 +129,36 @@ def test_untrusted_values_only_look_a_group_up():
     assert known.strong == {"p0"} and known.loose_keys == {"p1", "p2"}
 
 
+def test_a_broken_value_links_only_one_character_off():
+    solid = PageKeys("p0", (RoleValue("s", False, "11112222", 0.9, False),))
+
+    def firm(text, fits, confidence=0.9):
+        page = PageKeys("p1", (RoleValue("s", False, text, confidence, False, fits=fits),))
+        return link_firms([solid, page], 2, [], 0.7).firm_of("p1")
+
+    assert firm("11112229", fits=False) == 1  # one off: a near miss
+    assert firm("11112299", fits=False) is None  # two off: no value at all
+    assert firm("11112299", fits=True, confidence=0.4) == 1  # fits: the tolerance (2)
+
+
+def test_an_unsure_value_links_through_a_page_that_agrees():
+    mersis = "0123456789012345"
+
+    def page(pid, *values):
+        return PageKeys(pid, tuple(RoleValue(var, var == "n", text, conf, False, fits=fits)
+                                   for var, text, conf, fits in values))
+
+    pages = [page("p0", ("s", "4711", 0.9, True), ("n", "ÖRNEK", 0.9, True)),
+             page("p1", ("n", "ÖRNEK", 0.9, True), ("m", mersis, 0.4, True)),  # unsure
+             page("p2", ("m", mersis, 0.5, True)),  # agrees with p1's unsure Mersis
+             page("p3", ("m", mersis[:-1], 0.9, False)),  # broken, one off
+             page("p4", ("m", "9999999999999999", 0.5, True)),
+             page("p5", ("m", "9999999999999999", 0.5, True))]  # agree only with each other
+    links = link_firms(pages, 1, [], 0.7)
+    assert [links.firm_of(p.page_id) for p in pages] == [1, 1, 1, 1, None, None]
+    assert links.strong == {"p0"}  # unsure values never make a firm of their own
+
+
 def test_a_group_never_holds_two_values_of_one_key():
     template = make_template()
     job = job_with(template, [{SICIL: "1111", VKN: "555"}, {SICIL: "1111", VKN: "555"},

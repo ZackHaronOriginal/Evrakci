@@ -188,9 +188,9 @@ def find_label(
     search area, in reading order.
 
     Every variant is searched; among equally close matches the topmost line wins, then the
-    leftmost on that line. A longer variant only wins over a shorter one at the same spot. `search_px` is the
-    search area in pixels (None: the whole page); only words whose centre lies inside it count.
-    A phrase matches within `max(1, len(label key) // 6)` edits. `others` are other
+    leftmost on that line. A longer variant only wins over a shorter one at the same spot.
+    `search_px` is the search area in pixels (None: the whole page); only words whose centre
+    lies inside it count. A phrase matches within `max(1, len(label key) // 6)` edits. `others` are other
     variables' labels: where one of them is the better match ("Eski Ticaret Unvanı" around
     "Unvan"), that place is theirs and not a match here.
     """

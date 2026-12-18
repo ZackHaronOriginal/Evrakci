@@ -13,6 +13,8 @@ from evrakci.pipeline.plan import apply_plan, build_plan
 from evrakci.pipeline.runs import propose_groups, read_pages, read_runs
 from evrakci.pipeline.templates.model import Section, Template
 
+STEPWISE = SplitOptions(fast=True, bisect=False)  # the step-by-step search
+
 
 def template():
     t = Template("t1", "Deneme")
@@ -69,7 +71,8 @@ def full_and_fast(keys, **options):
     expected = groups(job, t, ids)
     job2, ids2, page_image2 = batch(keys)
     fast = KeyEngine(keys)
-    result = read_runs(job2, t, ids2, page_image2, fast, SplitOptions(fast=True, **{"bisect": False, **options}))
+    settings = SplitOptions(fast=True, **{"bisect": False, **options})
+    result = read_runs(job2, t, ids2, page_image2, fast, settings)
     return expected, groups(job2, t, ids2, result.skipped), full.reads, fast.reads, result
 
 
@@ -113,7 +116,7 @@ def test_existing_document_starts_stay_hard_boundaries():
     keys = runs_of(("1111111111", 10), (None, 1), ("1111111111", 9))
     t = template()
     job, ids, page_image = batch(keys, kinds="p" * 10 + "q" + "p" * 9)
-    result = read_runs(job, t, ids, page_image, KeyEngine(keys), SplitOptions(fast=True, bisect=False))
+    result = read_runs(job, t, ids, page_image, KeyEngine(keys), STEPWISE)
     got = propose_groups(job, t, ids, result.skipped)
     assert len(got) == 2 and got[1].start != "tekrar"
 
@@ -128,7 +131,7 @@ def test_a_stopped_fast_read_keeps_what_it_read():
         calls.append(1)
         return len(calls) > 3
 
-    result = read_runs(job, t, ids, page_image, KeyEngine(keys), SplitOptions(fast=True, bisect=False),
+    result = read_runs(job, t, ids, page_image, KeyEngine(keys), STEPWISE,
                        should_stop=stop)
     assert result.read == 3 and not result.skipped
 
@@ -141,7 +144,7 @@ def test_skipped_pages_have_no_marks_and_no_votes_and_the_plan_applies():
         job.page_values[pid] = {t.variables[0].key: __import__(
             "evrakci.pipeline.templates.values", fromlist=["VariableValue"]).VariableValue(
             "9999999999", 0.99, 0, False)}
-    result = read_runs(job, t, ids, page_image, KeyEngine(keys), SplitOptions(fast=True, bisect=False))
+    result = read_runs(job, t, ids, page_image, KeyEngine(keys), STEPWISE)
     assert result.skipped
     plan = build_plan(job, t, ids, {"a": "a.pdf"}, skipped=result.skipped)
     assert [len(g["pages"]) for g in plan["groups"]] == [20, 20]
@@ -186,7 +189,7 @@ def test_applying_a_fast_plan_drops_the_stale_values_of_skipped_pages():
     stale = VariableValue("9999999999", 0.99, 0, False)
     for pid in ids:
         job.page_values[pid] = {t.variables[0].key: stale}
-    result = read_runs(job, t, ids, page_image, KeyEngine(keys), SplitOptions(fast=True, bisect=False))
+    result = read_runs(job, t, ids, page_image, KeyEngine(keys), STEPWISE)
     plan = build_plan(job, t, ids, {"a": "a.pdf"}, skipped=result.skipped)
     apply_plan(job, t, plan)
     assert result.skipped and not any(pid in job.page_values for pid in result.skipped)
@@ -214,7 +217,8 @@ def test_bisect_reads_the_probes_of_a_round_in_parallel():
 
 # -- bisect with mixed identifiers: any key or firm name can link two pages ----------------------
 
-FIELDS = {"Sicil": 20, "Mersis": 25, "Ünvan": 30, "Eski": 35}  # section heights (mm) tell them apart
+# section heights (mm) tell the fields apart
+FIELDS = {"Sicil": 20, "Mersis": 25, "Ünvan": 30, "Eski": 35}
 
 
 def mixed_template():

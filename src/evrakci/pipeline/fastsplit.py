@@ -201,8 +201,8 @@ def bisect_runs(
 
     A probe page without a usable key is replaced by the nearest page with one, out from the
     middle, reading `lookahead` candidates at a time; only a range with no keyed page at all
-    is read whole (the grouping places its pages). Only a firm hidden wholly inside a range whose ends are one firm
-    (X, Y, X) is missed: the range rule says that does not happen.
+    is read whole (the grouping places its pages). Only a firm hidden wholly inside a range
+    whose ends are one firm (X, Y, X) is missed: the range rule says that does not happen.
 
     `keys_at` reads a batch of pages, each at most once, and gives their keys (None: no
     usable key); the probes of one round are independent, so it may read them in parallel.

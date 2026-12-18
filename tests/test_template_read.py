@@ -604,7 +604,8 @@ def test_an_eski_unvan_line_is_not_read_as_the_plain_unvan():
     assert {names[f.key]: f.label[1] for f in found} == {"Ünvan": 600, "Eski Ünvan": 400}
 
 
-@pytest.mark.parametrize("read", ["| 0123456789012345", "0123456789012345 —-", "_0123456789012345_"])
+@pytest.mark.parametrize("read", ["| 0123456789012345", "0123456789012345 —-",
+                                  "_0123456789012345_"])
 def test_table_borders_and_underline_ends_are_dropped_around_a_value(read):
     engine = LabelEngine([w("Mersis", 300, 400, 150), w("No", 460, 400, 60)], (read, 0.9))
     t = label_template("Mersis No")

@@ -132,6 +132,7 @@ class LabelMatch:
     box: Box  # the matched words, in pixels
     edits: int  # how far the phrase was from the label (0 = exact)
     count: int  # distinct places where a label matched (more than 1: it repeats)
+    label: str = ""  # the label variant that matched
 
     @property
     def line_height(self) -> int:
@@ -196,17 +197,18 @@ def _candidates(
     variants: Sequence[str],
     search_px: Box | None,
     equivalents: Sequence[tuple[str, str]],
-) -> list[tuple[int, int, int, int, int, Box]]:
-    candidates: list[tuple[int, int, int, int, int, Box]] = []
+) -> list[tuple[int, int, int, int, int, str, Box]]:
+    candidates: list[tuple[int, int, int, int, int, str, Box]] = []
     for variant in variants:
         key = compare_key(variant, equivalents)
         if not key:
             continue
         allow = max(1, len(key) // 6)
+        longest = max(PHRASE_WORDS, len(variant.replace("/", " / ").split()))
         for line_index, line in enumerate(lines):
             words = [w for w in line.words if _inside(w.box, search_px)]
             for start in range(len(words)):
-                for n in range(1, PHRASE_WORDS + 1):
+                for n in range(1, longest + 1):
                     phrase = words[start:start + n]
                     if len(phrase) < n:
                         break
@@ -218,18 +220,18 @@ def _candidates(
                     edits = distance(phrase_key, key)
                     if edits <= allow:
                         box = _union([w.box for w in phrase])
-                        candidates.append((line_index, box[0], -len(key), edits, n, box))
+                        candidates.append((line_index, box[0], -len(key), edits, n, variant, box))
     return candidates
 
 
-def _places(candidates: list[tuple[int, int, int, int, int, Box]]) -> list[LabelMatch]:
+def _places(candidates: list[tuple[int, int, int, int, int, str, Box]]) -> list[LabelMatch]:
     """The distinct places a label matched, best first (reading order)."""
     candidates.sort()
-    places: list[tuple[Box, int]] = []
-    for *rest, box in candidates:
-        if not any(_overlap(box, seen) for seen, _ in places):
-            places.append((box, rest[3]))
-    return [LabelMatch(box, edits, len(places)) for box, edits in places]
+    places: list[tuple[Box, int, str]] = []
+    for *rest, variant, box in candidates:
+        if not any(_overlap(box, seen) for seen, _, _ in places):
+            places.append((box, rest[3], variant))
+    return [LabelMatch(box, edits, len(places), variant) for box, edits, variant in places]
 
 
 def label_places(

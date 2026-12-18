@@ -7,7 +7,7 @@ empty, and every reading is kept so the reviewer can choose.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 
 from PIL import Image
@@ -16,6 +16,7 @@ from evrakci.pipeline.ocr.engine import OcrEngine, Word
 from evrakci.pipeline.ocr.metrics import normalize
 from evrakci.pipeline.ocr.preprocess import line_height
 from evrakci.pipeline.render import DPI, mm_box_to_pixels
+from evrakci.pipeline.templates.keys import compare_key, distance
 from evrakci.pipeline.templates.label_lists import resolved_labels
 from evrakci.pipeline.templates.locate import (
     Box,
@@ -131,6 +132,21 @@ def _matched_text(lines: list[Line], box: Box) -> str:
     return " ".join(w.text for w in sorted(words, key=lambda w: (w.box[1], w.box[0])))
 
 
+def own_part(text: str, label: str, labels: list[str],
+             equivalents: Sequence[tuple[str, str]]) -> str:
+    """The variable's own part of a value read after a combined label such as "A/B": the
+    value is split on "/" too, and the part in the place of the label part that is closest
+    to the variable's other labels is kept. Anything else is returned unchanged."""
+    parts = [p.strip() for p in label.split("/")]
+    values = [v.strip() for v in text.split("/")]
+    own = [compare_key(other, equivalents) for other in labels if "/" not in other]
+    if len(parts) < 2 or len(values) != len(parts) or not own:
+        return text
+    keys = [compare_key(part, equivalents) for part in parts]
+    best = min(range(len(parts)), key=lambda i: min(distance(keys[i], o) for o in own))
+    return values[best]
+
+
 def _read_label(section: Section, number: int, page: Image.Image, lines: list[Line],
                 template: Template, engine: OcrEngine, lists, report=None,
                 bands: BandLines | None = None) -> SectionReading:
@@ -151,6 +167,7 @@ def _read_label(section: Section, number: int, page: Image.Image, lines: list[Li
         report(_matched_text(lines, match.box), region, match.box)
     result = engine.read_region(page.crop(region)) if region is not None else None
     text = normalize(result.text).lstrip(LEADING_DEBRIS) if result is not None else ""
+    text = own_part(text, match.label, labels, template.equivalents)
     if not text:
         return SectionReading(number, "", 0.0, NO_VALUE)
     confidence = result.confidence * (1 - EDIT_PENALTY * match.edits)

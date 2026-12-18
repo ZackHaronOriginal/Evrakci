@@ -518,3 +518,54 @@ def test_a_tight_box_that_clips_its_letters_still_reads_the_value(clip):
     t.add_section("Daire", Section(1, box))
     value = read_document(t, 1, lambda _i: page, TesseractEngine())[t.variables[0].key]
     assert value.value == "GEBZE VERGİ DAİRESİ" and not value.flagged
+
+
+COMBINED = "Mersis Numarası/Ticaret Sicil No"
+MERSIS_LABELS = [COMBINED, COMBINED + ":", "MERSİS NUMARASI", "Mersis Numarası", "Mersis No"]
+SICIL_LABELS = [COMBINED, COMBINED + ":", "Sicil No", "Ticaret Sicil No"]
+
+
+def _combined_template():
+    t = Template(id="t", name="T")
+    for name, labels in (("Mersis No", MERSIS_LABELS), ("Ticaret Sicil No", SICIL_LABELS)):
+        t.add_variable(name)
+        t.add_section(name, Section(1, (0.0, 0.0, 210.0, 297.0),
+                                    anchor=Anchor(labels, None, (1.0, -1.0, 80.0, 6.0))))
+    return t
+
+
+def test_a_combined_label_gives_each_variable_its_own_part_of_the_value():
+    words = [w("Mersis", 300, 400, 120), w("Numarası/Ticaret", 430, 400, 300),
+             w("Sicil", 740, 400, 100), w("No", 850, 400, 60)]
+    engine = LabelEngine(words, ("012345678901234 / 0345", 0.9))
+    values = read_by_name(_combined_template(), 1, blank, engine)
+    assert values["Mersis No"].value == "012345678901234"
+    assert values["Ticaret Sicil No"].value == "0345"
+
+
+def test_a_value_after_a_plain_label_keeps_its_slash():
+    t = label_template("Ticaret Sicil No")
+    engine = LabelEngine([w("Ticaret", 300, 400, 150), w("Sicil", 460, 400, 100),
+                          w("No", 570, 400, 60)], ("1234/56", 0.9))
+    assert read_by_name(t, 1, blank, engine)["Ünvan"].value == "1234/56"
+
+
+@needs_tesseract
+def test_real_tesseract_splits_a_combined_label_on_a_generated_page():
+    from PIL import ImageFont
+
+    from evrakci.pipeline.ocr.synthetic import find_font
+    from evrakci.pipeline.ocr.tesseract import TesseractEngine
+
+    font = ImageFont.truetype(str(find_font()), 40)
+    page = Image.new("L", A4, 255)
+    draw = ImageDraw.Draw(page)
+    draw.text((200, 300), "ÖRNEK BELGE", fill=0, font=font)
+    draw.text((200, 600), "Mersis Numarası/Ticaret Sicil No: 0123456789012345/0345",
+              fill=0, font=font)
+    draw.text((200, 900), "Adres: Örnek Mahallesi No 5", fill=0, font=font)
+    values = read_by_name(_combined_template(), 1, lambda _i: page, TesseractEngine())
+    # the split is checked on the text read; Tesseract's confidence on a long run of
+    # digits jumps between builds and scales, so whether it clears 0.70 is not tested here
+    assert values["Mersis No"].readings[0].text == "0123456789012345"
+    assert values["Ticaret Sicil No"].readings[0].text == "0345"

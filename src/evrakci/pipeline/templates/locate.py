@@ -26,6 +26,7 @@ STRIP_ROW_INK = 0.05  # a row belongs to the text line when this share of its wi
 STRIP_PAD_PX = 2
 
 
+WRAP_LINES = 6  # lines a wrapped value may go on below its range
 PUNCTUATION_SHARE = 0.4  # an ink run narrower than this share of the label's height is a mark
 MIN_RIGHT_MM = 2.0  # the shortest Sağında range, so the range is never empty
 
@@ -312,9 +313,45 @@ def value_region(
                  label[2] + _mm(rx1, dpi), label[1] + _mm(ry1, dpi)), page_size)
     if box is None or gray is None or rx0 < 0:
         return box
+    bottom = _wrapped_bottom(gray, match, box)
+    if bottom > box[3]:  # the value goes on below: the whole range width, every line
+        return box[0], box[1], box[2], bottom
     cut = _first_wide_gap(_ink(gray, box).any(axis=0), _mm(anchor.gap_mm, dpi),
                           round(PUNCTUATION_SHARE * match.line_height))
     return box if cut is None else (box[0], box[1], box[0] + cut, box[3])
+
+
+def _text_rows(ink: np.ndarray, least: int) -> np.ndarray:
+    """Rows of a binarised crop that hold text: at least `least` ink pixels (a scanner's
+    vertical streak, a few pixels wide, does not make a row text)."""
+    return ink.sum(axis=1) >= least
+
+
+def _wrapped_bottom(gray: Image.Image, match: LabelMatch, box: Box) -> int:
+    """The bottom of a value that wraps onto the lines below its range: a line follows when
+    it starts within about a line's spacing of the one before and nothing is written in the
+    label's column beside it (where the next label would stand). At most WRAP_LINES lines
+    are added; `box[3]` when none is."""
+    label, tall = match.box, max(1, match.line_height)
+    least = max(4, tall // 2)
+    bottom = box[3]
+    for _ in range(WRAP_LINES):
+        area = _clip((label[0], bottom, box[2], bottom + 3 * tall), gray.size)
+        if area is None:
+            break
+        ink = _ink(gray, area)
+        split = min(max(0, box[0] - area[0]), ink.shape[1])
+        rows = np.flatnonzero(_text_rows(ink[:, split:], least))
+        if rows.size == 0 or rows[0] > tall:  # no line close below
+            break
+        start = end = int(rows[0])
+        while end + 1 < ink.shape[0] and end - start < 2 * tall and (
+                end + 1 in rows or end + 2 in rows):
+            end += 1
+        if _text_rows(ink[start:end + 1, :split], least).any():  # a new label starts here
+            break
+        bottom = area[1] + end + 1 + STRIP_PAD_PX
+    return min(bottom, gray.size[1])
 
 
 def _line_rows(rows: np.ndarray, centre: int, height: int) -> tuple[int, int]:

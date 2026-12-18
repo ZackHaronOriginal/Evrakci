@@ -282,3 +282,25 @@ def test_an_exact_label_beats_a_header_a_few_letters_off_it_higher_up():
                row("Ticaret Sicil No : 4711", 100, 900))
     match = find_label(ls, ["Ticaret Sicil No", "Sicil No"])
     assert match.box[1] == 900 and match.edits == 0
+
+
+def test_a_value_wrapping_onto_lines_below_is_read_to_its_last_line():
+    img, d = page()
+    m = match_at((300, 400, 600, 440))
+    for y in (405, 455, 505):  # three value lines, nothing in the label column beside them
+        d.rectangle((650, y, 1500, y + 30), fill=0)
+    d.rectangle((300, 600, 600, 630), fill=0)  # the next label, after a blank line
+    d.rectangle((650, 600, 900, 630), fill=0)
+    region = value_region(m, anchor((1.0, -1.0, 100.0, 4.0)), img.size, DPI, img)
+    assert 535 <= region[3] < 600
+
+
+def test_a_value_does_not_run_into_the_next_labels_line():
+    img, d = page()
+    m = match_at((300, 400, 600, 440))
+    d.rectangle((650, 405, 1500, 435), fill=0)
+    d.rectangle((300, 455, 600, 485), fill=0)  # the next label right below
+    d.rectangle((650, 455, 900, 485), fill=0)
+    d.rectangle((1700, 300, 1703, 1200), fill=0)  # a scanner streak down the page
+    region = value_region(m, anchor((1.0, -1.0, 100.0, 4.0)), img.size, DPI, img)
+    assert region[3] == 400 + round(4 / 25.4 * DPI)

@@ -2,7 +2,8 @@
 apply the result as one undo step (spec section 10).
 
 The dialog only orchestrates. Reading runs in a worker on a copy of the job (`runs.read_pages`
-writes into the job it is given); what it read is carried back on the window thread
+writes into the job it is given; with Hızlı bölme `runs.read_runs` reads only the pages
+the fast split needs); what it read is carried back on the window thread
 (`JobController.store_page_values`, not an edit). `plan.build_plan` makes the plan on the window
 thread, `plan.summary_text` says what it holds and "Uygula" hands it to
 `JobController.apply_group_plan`. Cancelling keeps what was read: reading is the slow part.
@@ -14,26 +15,32 @@ import threading
 from collections.abc import Callable, Mapping, Sequence
 
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDialog,
+    QFormLayout,
     QHBoxLayout,
     QLabel,
     QProgressBar,
     QPushButton,
+    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
 
+from evrakci.pipeline.fastsplit import SplitOptions
 from evrakci.pipeline.job import job_from_dict, job_to_dict, parse_page_id
 from evrakci.pipeline.ocr.engine import EngineUnavailable
 from evrakci.pipeline.plan import build_plan, summary_text
 from evrakci.pipeline.render import render_page
-from evrakci.pipeline.runs import failed_text, read_pages
+from evrakci.pipeline.runs import failed_text, read_runs
 from evrakci.pipeline.templates.label_lists import lists_of
 from evrakci.pipeline.templates.model import Template, template_revision
 from evrakci.ui import theme
 from evrakci.ui.controller import JobController
 from evrakci.ui.workers import Task, start
+
+_last_options = SplitOptions()  # the fast-split settings last used, for the next dialog
 
 NO_KEYS_TEXT = ("Bu şablonda gruplama anahtarı işaretli değil. Şablonlar sekmesinde değişkeni "
                 "seçip \"Gruplama anahtarı\" kutusunu işaretleyin.")
@@ -59,6 +66,7 @@ class GroupDialog(QDialog):
         self._stop = threading.Event()
         self._copy = None  # the job copy the worker reads into
         self._failed: dict[str, str] = {}  # pages the last read could not read (page id -> why)
+        self._skipped: frozenset[str] = frozenset()  # pages the fast split left unread
 
         self.setWindowTitle("Değere göre böl")
         self.setAccessibleName("Değere göre böl")
@@ -84,6 +92,8 @@ class GroupDialog(QDialog):
         self.keys.setWordWrap(True)
         self.keys.setProperty("textRole", "secondary")
         col.addWidget(self.keys)
+        col.addSpacing(m.size("s2"))
+        self._fast_options(col)
         self.progress = QProgressBar()
         self.progress.setTextVisible(False)
         self.progress.hide()
@@ -114,6 +124,46 @@ class GroupDialog(QDialog):
         self.combo.currentIndexChanged.connect(self._template_changed)
         self._template_changed()
 
+    def _fast_options(self, col: QVBoxLayout) -> None:
+        """Hızlı bölme and its settings (spec 2026-12-18-fast-split-design.md)."""
+        last = _last_options
+        self.fast = QCheckBox("Hızlı bölme: yalnızca kesimleri bulmaya yeten sayfaları oku")
+        self.fast.setChecked(last.fast)
+        self.fast.setToolTip("Bir belgenin sayfaları sırada art arda gelir: kesimler her sayfa "
+                             "okunmadan aranır. Kapalıyken her sayfa okunur.")
+        col.addWidget(self.fast)
+        self.fast_box = QWidget()
+        form = QFormLayout(self.fast_box)
+        form.setContentsMargins(theme.manager().size("s6"), 0, 0, 0)
+        self.max_span = QSpinBox()
+        self.max_span.setRange(0, 500)
+        self.max_span.setValue(last.max_span)
+        self.max_span.setSuffix(" sayfa")
+        self.max_span.setToolTip("Aynı anahtarlı iki okunmuş sayfa arasında en çok bu kadar "
+                                 "sayfa okunmadan geçilir. Araya giren daha uzun bir belge hep "
+                                 "bulunur; 0 her sayfayı okur.")
+        form.addRow("Okunmadan geçilecek en çok", self.max_span)
+        self.lookahead = QSpinBox()
+        self.lookahead.setRange(0, 50)
+        self.lookahead.setValue(last.lookahead)
+        self.lookahead.setSuffix(" sayfa")
+        self.lookahead.setToolTip("Anahtarı okunamayan bir sayfadan sonra anahtar için en çok "
+                                  "bu kadar sayfa daha okunur.")
+        form.addRow("Anahtarsız sayfadan sonra bak", self.lookahead)
+        self.hints = QCheckBox("Yeni dosyanın başladığı sayfaya önce bak")
+        self.hints.setChecked(last.hints)
+        form.addRow(self.hints)
+        self.predict = QCheckBox("Belge uzunluğunu bir öncekinden tahmin et")
+        self.predict.setChecked(last.predict)
+        form.addRow(self.predict)
+        col.addWidget(self.fast_box)
+        self.fast.toggled.connect(self.fast_box.setVisible)
+        self.fast_box.setVisible(last.fast)
+
+    def options(self) -> SplitOptions:
+        return SplitOptions(self.fast.isChecked(), self.max_span.value(), self.lookahead.value(),
+                            self.hints.isChecked(), self.predict.isChecked())
+
     # -- state ----------------------------------------------------------------------------------
     def template(self) -> Template | None:
         return self._templates.get(self.combo.currentData())
@@ -139,6 +189,8 @@ class GroupDialog(QDialog):
         template = self.template()
         has_keys = template is not None and bool(template.group_keys())
         self.combo.setEnabled(not busy)
+        self.fast.setEnabled(not busy)
+        self.fast_box.setEnabled(not busy)
         self.read.setEnabled(has_keys and not busy)
         self.apply.setEnabled(has_keys and not busy and self.plan is not None)
         self.read.setDefault(self.plan is None)
@@ -172,6 +224,9 @@ class GroupDialog(QDialog):
         self._stop.clear()
         stop = self._stop
         failed = self._failed = {}
+        global _last_options
+        options = _last_options = self.options()
+        self._skipped = frozenset()
 
         def page_image(pid: str):
             batch_id, index = parse_page_id(pid)
@@ -181,9 +236,10 @@ class GroupDialog(QDialog):
             reason = engine.available()  # the probe can be slow: here, not on the window thread
             if reason:
                 raise EngineUnavailable(reason)
-            result = read_pages(copy, template, page_ids, page_image, engine,
-                                progress=progress, should_stop=stop.is_set, lists=self._lists)
+            result = read_runs(copy, template, page_ids, page_image, engine, options,
+                               progress=progress, should_stop=stop.is_set, lists=self._lists)
             failed.update(result.failed)
+            self._skipped = result.skipped  # read on the window thread once the task is done
             return not stop.is_set()
 
         self.task = Task(run)
@@ -229,9 +285,13 @@ class GroupDialog(QDialog):
         template = self.template()
         job = self.controller.job
         plan = build_plan(job, template, self._page_ids, {b.id: b.file_name for b in job.batches},
-                          self._lists)
+                          self._lists, self._skipped)
         self.plan = plan
-        self.summary.setText(summary_text(plan))
+        text = summary_text(plan)
+        if self._skipped:
+            total = len(self._page_ids)
+            text += f" · {total - len(self._skipped)} / {total} sayfa okundu"
+        self.summary.setText(text)
         if self._failed:
             self.error.setText(f"{failed_text(job, self._failed)}. Yeniden okutunca yalnızca "
                                "bunlar yeniden denenir.")

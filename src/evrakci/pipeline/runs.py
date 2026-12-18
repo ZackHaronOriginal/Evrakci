@@ -31,7 +31,7 @@ from evrakci.pipeline.job import STAFF_REASONS, GroupMark, Job, parse_page_id
 from evrakci.pipeline.ocr.engine import EngineUnavailable, OcrEngine
 from evrakci.pipeline.templates.keys import compare_key, distance
 from evrakci.pipeline.templates.model import Template, template_revision
-from evrakci.pipeline.templates.read import read_document
+from evrakci.pipeline.templates.read import REPEATED, read_document
 from evrakci.pipeline.templates.shapes import judge_value, matches, shape_problem
 from evrakci.pipeline.templates.values import SectionReading, VariableValue, strip_suffix
 
@@ -298,7 +298,8 @@ RANGE_EDGE_DETAIL = "Aralık burada başlıyor"  # the detail of an "aralik" mar
 
 def _role_values(job: Job, template: Template, pid: str) -> tuple[RoleValue, ...]:
     """The page's values of the variables with a role (key or firm name). A flagged value
-    offers its suggestion or best reading, which may only look a firm up."""
+    offers its suggestion or best reading, which may only look a firm up; so does a value
+    whose label was found in more than one place."""
     values = job.page_values.get(pid, {})
     found = []
     for variable in template.variables:
@@ -313,9 +314,13 @@ def _role_values(job: Job, template: Template, pid: str) -> tuple[RoleValue, ...
                                         if read else "")
             if not value.suggestion and variable.strip_suffixes:  # readings are raw
                 text = strip_suffix(text, template.strip_suffixes)
+        # a label found in several places (a gazette page lists many firms) may have been
+        # read next to another firm's: its value only looks a firm up, it never links or cuts
+        repeated = any(r.section == value.section and r.problem == REPEATED
+                       for r in value.readings)
         if text:
             found.append(RoleValue(variable.key, variable.firm_name, text, value.confidence,
-                                   value.flagged, matches(text, variable.shapes)))
+                                   value.flagged or repeated, matches(text, variable.shapes)))
     return tuple(found)
 
 

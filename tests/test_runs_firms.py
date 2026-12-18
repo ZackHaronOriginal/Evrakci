@@ -388,3 +388,14 @@ def test_an_old_name_read_under_another_name_variable_is_the_same_firm():
     old_only = PageKeys("p1", (v("yeni", "ALFA LTD"),))
     links = link_firms([both, old_only], 1, (), 0.7)
     assert links.firm_of("p1") == links.firm_of("p0") == 1
+
+
+def test_a_value_whose_label_repeats_on_the_page_never_cuts():
+    """A gazette page lists many firms: a key read beside a repeated label is another firm's
+    as often as not, so it only looks a firm up."""
+    from evrakci.pipeline.templates.read import REPEATED
+
+    template = make_template()
+    gazette = VariableValue("2222", 0.9, 0, False, "", (SectionReading(0, "2222", 0.9, REPEATED),))
+    groups = groups_of(job_with(template, [A, A, {SICIL: gazette}, A, A]), template)
+    assert shape(groups) == [[0, 1, 2, 3, 4]]

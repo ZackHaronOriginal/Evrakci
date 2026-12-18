@@ -31,7 +31,9 @@ _TO_LETTER = {"0": ("O", "o"), "1": ("I", "l"), "5": ("S", "s"), "8": ("B", "b")
 
 
 _CLASSES = {"#": _DIGIT, "@": _LETTER, "*": "."}
-_RANGE = re.compile(r"\{(\d+)(?:(-)(\d*))?\}")
+_RANGE = re.compile(r"\{(\d{1,3})(?:(-)(\d{0,3}))?\}")  # counts up to 999
+# More than one open-ended "any character" part makes matching backtrack without end.
+_OPEN_ANY = re.compile(r"\.(\+|\{\d+,\})")
 
 
 def compile_shape(mask: str) -> re.Pattern:
@@ -64,7 +66,13 @@ def compile_shape(mask: str) -> re.Pattern:
         previous_class = char in _CLASSES
         parts.append(_CLASSES.get(char, re.escape(char)))
         i += 1
-    return re.compile("".join(parts), re.IGNORECASE)
+    pattern = "".join(parts)
+    if len(_OPEN_ANY.findall(pattern)) > 1:
+        raise TemplateError(f"Biçimde sınırsız * yalnızca bir kez olabilir: {mask}")
+    try:
+        return re.compile(pattern, re.IGNORECASE)
+    except (re.error, OverflowError) as error:
+        raise TemplateError(f"Biçim anlaşılamadı: {mask}") from error
 
 
 NUMBER, TEXT, DATE = "sayi", "metin", "tarih"  # the kinds `build_shape` makes a mask for

@@ -107,7 +107,8 @@ def test_ranges_and_any_text(mask, good, bad):
         assert not matches(value, [mask]), value
 
 
-@pytest.mark.parametrize("mask", ["{3}", "#{}", "#{4-3}", "#{a}", "#{3", "#{0}", "#+{3}"])
+@pytest.mark.parametrize("mask", ["{3}", "#{}", "#{4-3}", "#{a}", "#{3", "#{0}", "#+{3}",
+                                  "#{1000}", "#{1-99999999999}", "*+ *+", "*{2-} *+"])
 def test_invalid_ranges_raise(mask):
     with pytest.raises(TemplateError):
         compile_shape(mask)

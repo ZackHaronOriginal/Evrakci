@@ -183,10 +183,11 @@ def find_label(
     equivalents: Sequence[tuple[str, str]] = (),
     others: Sequence[str] = (),
 ) -> LabelMatch | None:
-    """The label closest to the top-left of the search area, in reading order.
+    """The label with the fewest edits; among those, the one closest to the top-left of the
+    search area, in reading order.
 
-    Every variant is searched; the match on the topmost line wins, then the leftmost on that
-    line. A longer variant only wins over a shorter one at the same spot. `search_px` is the
+    Every variant is searched; among equally close matches the topmost line wins, then the
+    leftmost on that line. A longer variant only wins over a shorter one at the same spot. `search_px` is the
     search area in pixels (None: the whole page); only words whose centre lies inside it count.
     A phrase matches within `max(1, len(label key) // 6)` edits. `others` are other
     variables' labels: where one of them is the better match ("Eski Ticaret Unvanı" around
@@ -196,7 +197,9 @@ def find_label(
     foreign = [v for v in others if v not in own]
     places = _places(_candidates(lines, own + foreign, search_px, equivalents),
                      set(own) if foreign else None)
-    return places[0] if places else None
+    # the closest match wins (a header two letters off the label loses to the label itself);
+    # among equally close ones, the first in reading order
+    return min(places, key=lambda place: place.edits) if places else None
 
 
 def _candidates(

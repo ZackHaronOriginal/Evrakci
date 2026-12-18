@@ -274,3 +274,11 @@ def test_a_colon_after_the_label_does_not_end_the_value_at_the_gap_behind_it():
     assert region[2] > 1100
     box = strip_region(img, m, region, round(8 / 25.4 * DPI))
     assert box[2] > 1100
+
+
+def test_an_exact_label_beats_a_header_a_few_letters_off_it_higher_up():
+    """A form's header "Ticaret Sicili Müdürlüğü" is two edits from "Ticaret Sicil No"."""
+    ls = lines(row("Ticaret Sicili Müdürlüğü", 100, 100),
+               row("Ticaret Sicil No : 4711", 100, 900))
+    match = find_label(ls, ["Ticaret Sicil No", "Sicil No"])
+    assert match.box[1] == 900 and match.edits == 0

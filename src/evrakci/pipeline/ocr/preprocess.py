@@ -5,7 +5,7 @@ Applied the same way to every engine when a comparison asks for it.
 
 from __future__ import annotations
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 # Search range and step for skew, in degrees.
 _MAX_SKEW = 5.0
@@ -13,6 +13,16 @@ _STEP = 0.1
 _WORK_WIDTH = 800  # estimate on a smaller copy, for speed
 # Below this angle a crop is left as it is.
 _MIN_CORRECTION = 0.2
+
+# Field crops are read best with a white margin and lines about this tall (ink rows,
+# capitals plus descenders); Tesseract reads text under ~10 px x-height poorly.
+# Measured in docs/superpowers/specs/2026-12-18-ocr-accuracy-design.md.
+OCR_LINE_PX = 32
+OCR_MAX_SCALE = 4.0
+OCR_BORDER = 20
+_ROW_INK_SHARE = 0.01  # a row with ink in at least this share of the width is text
+_MIN_LINE_PX = 3  # shorter ink runs are rules and specks
+_PIECE_SHARE = 3  # a run under a third of the tallest is a piece of a line
 
 
 def binarize(image: Image.Image) -> Image.Image:
@@ -63,6 +73,43 @@ def estimate_skew(image: Image.Image) -> float:
         if score > best_score:
             best_score, best_angle = score, angle
     return best_angle
+
+
+def line_height(image: Image.Image) -> int | None:
+    """The middle height of the text lines in a crop, in pixels, or None without text."""
+    ink = binarize(image)
+    width, height = ink.size
+    data = ink.tobytes()
+    rows = [width - sum(data[y * width : (y + 1) * width]) / 255 for y in range(height)]
+    columns = ink.point(lambda v: 255 - v).getbbox()  # the text, not the empty rest of the crop
+    if columns is None:
+        return None
+    least = max(2, _ROW_INK_SHARE * (columns[2] - columns[0]))
+    runs, run = [], 0
+    for count in rows:
+        if count >= least:
+            run += 1
+        elif run:
+            runs.append(run)
+            run = 0
+    runs.append(run)
+    runs = [r for r in runs if r >= _MIN_LINE_PX]
+    if not runs:
+        return None
+    # Accents and cedillas can split off a few rows; they are much shorter than a line.
+    runs = sorted(r for r in runs if r * _PIECE_SHARE >= max(runs))
+    return runs[len(runs) // 2]
+
+
+def fit_for_ocr(image: Image.Image) -> Image.Image:
+    """Scale small lines up to OCR_LINE_PX (bicubic, capped) and add a white border."""
+    image = image.convert("L")
+    tall = line_height(image)
+    if tall is not None and tall < OCR_LINE_PX:
+        scale = min(OCR_MAX_SCALE, OCR_LINE_PX / tall)
+        size = (max(1, round(image.width * scale)), max(1, round(image.height * scale)))
+        image = image.resize(size, Image.Resampling.BICUBIC)
+    return ImageOps.expand(image, border=OCR_BORDER, fill=255)
 
 
 def prepare_region(image: Image.Image) -> Image.Image:

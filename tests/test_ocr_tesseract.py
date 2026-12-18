@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 from conftest import needs_tesseract
 from fakes import render_line
+from PIL import Image, ImageFilter
 
 from evrakci.pipeline.ocr.tesseract import TesseractEngine
 
@@ -291,3 +292,17 @@ def test_file_hash_sees_a_replaced_file_with_the_same_size_and_time(tmp_path):
     os.replace(new, path)
     os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))  # coarse clocks: same time
     assert _file_hash(path) != first
+
+
+def _small_condensed(text: str, height: int) -> Image.Image:
+    """A field line squeezed to `height` px, like small print on a 300 dpi scan."""
+    line = render_line(text, 80)
+    width = round(line.width * height / line.height * 0.7)
+    small = line.resize((width, height), Image.Resampling.LANCZOS)
+    return small.filter(ImageFilter.GaussianBlur(0.6))
+
+
+@needs_tesseract
+@pytest.mark.parametrize(("text", "height"), [("GEBZE VERGİ DAİRESİ", 13), ("İĞDE SOKAK 12", 11)])
+def test_reads_small_condensed_region(text, height):
+    assert TesseractEngine().read_region(_small_condensed(text, height)).text == text

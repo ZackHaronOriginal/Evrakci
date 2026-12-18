@@ -1,7 +1,16 @@
 from fakes import render_line
 from PIL import Image
 
-from evrakci.pipeline.ocr.preprocess import binarize, estimate_skew, prepare_region
+from evrakci.pipeline.ocr.preprocess import (
+    OCR_BORDER,
+    OCR_LINE_PX,
+    OCR_MAX_SCALE,
+    binarize,
+    estimate_skew,
+    fit_for_ocr,
+    line_height,
+    prepare_region,
+)
 
 
 def test_estimate_skew_of_rotated_line():
@@ -19,3 +28,60 @@ def test_binarize_is_two_level():
 def test_prepare_region_keeps_size_when_straight():
     image = render_line("Kayıt 2026", 40)
     assert prepare_region(image).size == image.size
+
+
+def test_line_height_is_the_ink_height_of_a_line():
+    image = render_line("Kayıt Şişli 2026", 40)
+    assert 25 <= line_height(image) <= 45
+
+
+def _block(*sizes: int) -> Image.Image:
+    block = Image.new("L", (900, 400), 255)
+    top = 20
+    for size in sizes:
+        line = render_line("Kayıt 2026", size)
+        block.paste(line, (20, top))
+        top += line.height
+    return block
+
+
+def test_line_height_takes_the_middle_line_of_a_block():
+    small, middle, large = (line_height(_block(size)) for size in (30, 40, 50))
+    assert small < middle < large
+    assert line_height(_block(30, 40, 50)) == middle
+
+
+def test_line_height_of_a_blank_crop_is_none():
+    assert line_height(Image.new("L", (300, 60), 255)) is None
+
+
+def test_fit_for_ocr_scales_small_lines_up_and_adds_a_border():
+    image = render_line("Kayıt 2026", 12)
+    fitted = fit_for_ocr(image)
+    scale = (fitted.width - 2 * OCR_BORDER) / image.width
+    assert abs(scale - OCR_LINE_PX / line_height(image)) < 0.05
+    assert fitted.getpixel((0, 0)) == 255
+
+
+def test_fit_for_ocr_leaves_large_lines_at_their_size():
+    image = render_line("Kayıt 2026", 60)
+    fitted = fit_for_ocr(image)
+    assert fitted.size == (image.width + 2 * OCR_BORDER, image.height + 2 * OCR_BORDER)
+
+
+def test_fit_for_ocr_limits_the_scale():
+    image = render_line("Kayıt 2026", 3)
+    fitted = fit_for_ocr(image)
+    assert fitted.width - 2 * OCR_BORDER <= image.width * OCR_MAX_SCALE
+
+
+def test_fit_for_ocr_of_a_blank_crop_only_adds_the_border():
+    fitted = fit_for_ocr(Image.new("L", (300, 60), 255))
+    assert fitted.size == (300 + 2 * OCR_BORDER, 60 + 2 * OCR_BORDER)
+
+
+def test_line_height_ignores_empty_width_and_split_off_accents():
+    line = render_line("Çağrı Ticaret", 60)
+    wide = Image.new("L", (1831, line.height), 255)
+    wide.paste(line, (60, 0))
+    assert line_height(wide) == line_height(line) >= 45

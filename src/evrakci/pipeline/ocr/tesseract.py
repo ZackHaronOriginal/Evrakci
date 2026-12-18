@@ -19,6 +19,7 @@ from PIL import Image
 
 from evrakci.pipeline.ocr.engine import EngineUnavailable, Reading, Word, nfc, reading_from_words
 from evrakci.pipeline.ocr.models import app_dir, data_dir
+from evrakci.pipeline.ocr.preprocess import fit_for_ocr
 
 
 @dataclass(frozen=True)
@@ -434,7 +435,8 @@ class TesseractEngine:
         return self._run(image, psm=3)
 
     def read_region(self, image: Image.Image) -> Reading:
-        return reading_from_words(self._run(image, psm=6))
+        # Only text comes back, so scaling the crop needs no box mapping.
+        return reading_from_words(self._run(fit_for_ocr(image), psm=6))
 
 
 def default_engine() -> TesseractEngine:

@@ -14,7 +14,7 @@ from PIL import Image
 
 from evrakci.pipeline.ocr.engine import Word
 from evrakci.pipeline.render import DPI
-from evrakci.pipeline.templates.keys import compare_key, distance
+from evrakci.pipeline.templates.keys import bounded_distance, compare_key
 from evrakci.pipeline.templates.model import Anchor
 
 Box = tuple[int, int, int, int]
@@ -229,28 +229,35 @@ def _candidates(
     equivalents: Sequence[tuple[str, str]],
 ) -> list[tuple[int, int, int, int, int, str, Box]]:
     candidates: list[tuple[int, int, int, int, int, str, Box]] = []
+    labels = []
     for variant in variants:
         key = compare_key(variant, equivalents)
-        if not key:
-            continue
-        allow = max(1, len(key) // 6)
-        longest = max(PHRASE_WORDS, len(variant.replace("/", " / ").split()))
-        for line_index, line in enumerate(lines):
-            words = [w for w in line.words if _inside(w.box, search_px)]
-            for start in range(len(words)):
-                for n in range(1, longest + 1):
-                    phrase = words[start:start + n]
-                    if len(phrase) < n:
-                        break
-                    phrase_key = compare_key(" ".join(w.text for w in phrase), equivalents)
-                    if not phrase_key:  # only punctuation: never a label
-                        continue
-                    if abs(len(phrase_key) - len(key)) > allow:
-                        continue
-                    edits = distance(phrase_key, key)
-                    if edits <= allow:
-                        box = _union([w.box for w in phrase])
-                        candidates.append((line_index, box[0], -len(key), edits, n, variant, box))
+        if key:
+            labels.append((variant, key, max(1, len(key) // 6),
+                           max(PHRASE_WORDS, len(variant.replace("/", " / ").split()))))
+    if not labels:
+        return candidates
+    # every phrase of up to the longest label's words, keyed once for all labels
+    phrases: list[tuple[int, int, str, Box]] = []  # (line, words, key, box)
+    most = max(longest for *_, longest in labels)
+    for line_index, line in enumerate(lines):
+        words = [w for w in line.words if _inside(w.box, search_px)]
+        for start in range(len(words)):
+            for n in range(1, min(most, len(words) - start) + 1):
+                phrase = words[start:start + n]
+                phrase_key = compare_key(" ".join(w.text for w in phrase), equivalents)
+                if phrase_key:  # only punctuation: never a label
+                    phrases.append((line_index, n, phrase_key, _union([w.box for w in phrase])))
+    known: dict[tuple[str, str], int] = {}  # "Unvan" and "Unvan:" share one key
+    for variant, key, allow, longest in labels:
+        for line_index, n, phrase_key, box in phrases:
+            if n > longest or abs(len(phrase_key) - len(key)) > allow:
+                continue
+            edits = known.get((phrase_key, key))
+            if edits is None:
+                edits = known[phrase_key, key] = bounded_distance(phrase_key, key, allow)
+            if edits <= allow:
+                candidates.append((line_index, box[0], -len(key), edits, n, variant, box))
     return candidates
 
 

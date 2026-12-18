@@ -315,3 +315,17 @@ def test_an_underline_or_a_streak_does_not_bridge_the_gap_to_the_next_column():
     d.rectangle((1030, 410, 1400, 430), fill=0)  # a second column
     region = value_region(m, anchor((1.0, -1.0, 100.0, 6.0)), img.size, DPI, img)
     assert region[2] < 960
+
+
+def test_bounded_distance_is_exact_within_its_limit():
+    import random
+
+    from evrakci.pipeline.templates.keys import bounded_distance, distance
+
+    rng = random.Random(7)
+    for _ in range(2000):
+        a = "".join(rng.choice("ABCÇ12") for _ in range(rng.randint(0, 9)))
+        b = "".join(rng.choice("ABCÇ12") for _ in range(rng.randint(0, 9)))
+        limit = rng.randint(0, 4)
+        exact = distance(a, b)
+        assert bounded_distance(a, b, limit) == (exact if exact <= limit else limit + 1)

@@ -199,9 +199,9 @@ def bisect_runs(
     values. An UNKNOWN range is searched on like a DIFFERENT one, but never cut: between two
     neighbouring pages it is left to the grouping. Default: `same` on the keys.
 
-    A probe page without a usable key is replaced by its nearest neighbours inside the range,
-    up to `lookahead` of them; when none has a key, every page of the range is read (the
-    grouping places them). Only a firm hidden wholly inside a range whose ends are one firm
+    A probe page without a usable key is replaced by the nearest page with one, out from the
+    middle, reading `lookahead` candidates at a time; only a range with no keyed page at all
+    is read whole (the grouping places its pages). Only a firm hidden wholly inside a range whose ends are one firm
     (X, Y, X) is missed: the range rule says that does not happen.
 
     `keys_at` reads a batch of pages, each at most once, and gives their keys (None: no
@@ -210,6 +210,7 @@ def bisect_runs(
     same = same or (lambda a, b: a == b)
     known: dict[int, Key] = {}
     cuts: list[int] = []
+    step = max(1, lookahead)  # key-less candidates read at once, out from the middle
 
     def compare(i: int, j: int) -> str:
         if relation is not None:
@@ -253,25 +254,22 @@ def bisect_runs(
     while open_ranges:
         open_ranges = [(a, b) for a, b in open_ranges if compare(a, b) != SAME]
         probes = {(a, b): nearest(a, b) for a, b in open_ranges if b - a > 1}
-        # a round: the nearest-the-middle candidate of every range; key-less ones move on to
-        # the next candidate in the next round, up to `lookahead` more, then read the range
+        # a round: the nearest-the-middle candidate of every range; where it has no key, the
+        # next `step` candidates of that range (out from the middle) are read together, and
+        # so on until one has a key or the range is used up. Key-less pages cannot place a
+        # cut, so a range is never read whole for want of a key near its middle.
         found: dict[tuple[int, int], int | None] = {}
-        tries = 0
+        tried = 0
         pending = dict(probes)
         while pending:
-            read([cands[tries] for cands in pending.values() if tries < len(cands)])
+            width = 1 if tried == 0 else step
+            read([i for cands in pending.values() for i in cands[tried:tried + width]])
             for rng, cands in list(pending.items()):
-                if tries >= len(cands):
-                    found[rng] = None
+                hit = next((i for i in cands[tried:tried + width] if known[i] is not None), None)
+                if hit is not None or tried + width >= len(cands):
+                    found[rng] = hit
                     del pending[rng]
-                elif known[cands[tries]] is not None:
-                    found[rng] = cands[tries]
-                    del pending[rng]
-                elif tries >= lookahead:
-                    read(cands)  # no key near the middle: read the whole range
-                    found[rng] = None
-                    del pending[rng]
-            tries += 1
+            tried += width
         next_ranges = []
         for a, b in open_ranges:
             if b - a == 1:

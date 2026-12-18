@@ -55,7 +55,7 @@ def test_a_key_less_probe_reads_its_nearest_neighbour_instead():
     assert list(result.cuts) == [51] and 51 in result.read
 
 
-def test_a_range_with_no_key_near_the_middle_is_read_whole():
+def test_a_range_with_no_key_at_all_is_read_whole():
     keys = pages(("A", 3), (None, 10), ("B", 3))
     result, _ = bisect(keys, lookahead=2)
     assert list(result.cuts) == [13]
@@ -90,3 +90,16 @@ def test_empty_and_key_less_ranges():
     assert bisect([])[0].read == frozenset()
     result, _ = bisect([None] * 5)
     assert result.cuts == () and result.read == set(range(5))
+
+
+def test_key_less_pages_around_the_middle_are_stepped_over_not_read_whole():
+    # most pages of a firm's file have no key (ID copies, contracts): only a few carry one
+    keys = [None] * 286
+    for i in range(0, 150, 25):
+        keys[i] = "A"
+    for i in range(160, 286, 25):
+        keys[i] = "B"
+    keys[285] = "B"
+    result, _ = bisect(keys)
+    assert list(result.cuts) == [160]
+    assert len(result.read) < 120  # far from all 286

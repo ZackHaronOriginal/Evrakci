@@ -487,6 +487,12 @@ def _pre_group_by_value(c: Ctx) -> None:
     old = k.engine
     k.engine = lambda: _ValueEngine(["1111", "1111", "2222", "2222", "3333", "3333", "3333"])
     c.undo.append(lambda: setattr(k, "engine", old))
+    # the fake engine answers in call order, so every page is read (no fast split)
+    from evrakci.ui import kontrol_group
+
+    saved = kontrol_group._last_options
+    kontrol_group._last_options = kontrol_group.SplitOptions(fast=False)
+    c.undo.append(lambda: setattr(kontrol_group, "_last_options", saved))
     pick(c, [4, 5, 6, 7, 8, 9, 10])  # Belge 2
 
     def answer(dialog) -> None:

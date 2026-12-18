@@ -105,6 +105,20 @@ def _other_labels(section: Section, template: Template) -> list[str]:
             for label in other.anchor.labels]
 
 
+def _before_next_label(region: Box, match, lines: list[Line], labels: list[str],
+                       template: Template) -> Box | None:
+    """`region` ended before the next label on the label's own line (a table row or a form
+    line holds several fields: "MERSİS NUMARASI 0123… TİCARET SİCİL NO 7788")."""
+    top, bottom = match.box[1], match.box[3]
+    starts = [place.box[0] for place in label_places(lines, labels, None, template.equivalents)
+              if place.box[0] > max(match.box[2], region[0])
+              and place.box[1] < bottom and place.box[3] > top]
+    if not starts or min(starts) >= region[2]:
+        return region
+    end = min(starts) - 1
+    return (region[0], region[1], end, region[3]) if end > region[0] else None
+
+
 def _find(section: Section, page: Image.Image, lines: list[Line], labels: list[str],
           template: Template, bands: BandLines | None = None
           ) -> tuple[LabelMatch | None, list[Line]]:
@@ -174,6 +188,9 @@ def _read_label(section: Section, number: int, page: Image.Image, lines: list[Li
         return SectionReading(number, "", 0.0, missing or
                               "Etiket bulunamadı: " + ", ".join(labels))
     region = _value_box(section, match, page)
+    if region is not None:
+        region = _before_next_label(region, match, lines,
+                                    labels + _other_labels(section, template), template)
     if report is not None:
         report(_matched_text(lines, match.box), region, match.box)
     result = engine.read_region(page.crop(region)) if region is not None else None

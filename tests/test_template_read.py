@@ -610,3 +610,18 @@ def test_table_borders_and_underline_ends_are_dropped_around_a_value(read):
     engine = LabelEngine([w("Mersis", 300, 400, 150), w("No", 460, 400, 60)], (read, 0.9))
     t = label_template("Mersis No")
     assert read_by_name(t, 1, blank, engine)["Ünvan"].value == "0123456789012345"
+
+
+def test_a_value_ends_before_the_next_label_on_its_line():
+    """A table row holds two fields: "MERSİS NUMARASI 0123… TİCARET SİCİL NO 7788"."""
+    t = Template(id="t", name="T")
+    for name, labels in (("Mersis No", ["MERSİS NUMARASI"]), ("Sicil No", ["TİCARET SİCİL NO"])):
+        t.add_variable(name)
+        t.add_section(name, Section(1, (0.0, 0.0, 210.0, 297.0),
+                                    anchor=Anchor(labels, None, (1.0, -1.0, 150.0, 6.0))))
+    words = [w("MERSİS", 100, 400, 140), w("NUMARASI", 250, 400, 200),
+             w("TİCARET", 1200, 400, 160), w("SİCİL", 1370, 400, 110), w("NO", 1490, 400, 50)]
+    engine = LabelEngine(words)
+    read_document(t, 1, blank, engine)
+    mersis_width = engine.regions[0][0]
+    assert 450 + mersis_width < 1200

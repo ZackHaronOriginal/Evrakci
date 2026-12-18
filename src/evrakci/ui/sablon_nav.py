@@ -382,7 +382,20 @@ class NavPane(QScrollArea):
         self.card_scroll = CardScroll(self)
         self.add_template_button.clicked.connect(self.add_template)
         self.add_variable_button.clicked.connect(self.add_variable)
+        self.variables.currentItemChanged.connect(self._show_row)
         theme.follow(self, self._restyle, "sablon-nav")
+
+    def _show_row(self, item: QTreeWidgetItem | None, _old=None) -> None:
+        """The chosen variable's row is scrolled into view: the list does not scroll by
+        itself (it is as tall as its rows), the column does."""
+        body = self.widget()
+        if item is None or body is None:
+            return
+        rect = self.variables.visualItemRect(item)
+        if rect.isEmpty():
+            return
+        top = self.variables.viewport().mapTo(body, rect.topLeft()).y()
+        self.ensureVisible(0, top + rect.height() // 2, 0, rect.height())
 
     def _card(self, view: QWidget) -> QFrame:
         card = QFrame()

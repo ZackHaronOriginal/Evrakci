@@ -315,3 +315,91 @@ def test_the_event_filter_ignores_events_after_its_attributes_are_cleared(qapp):
     finally:
         scroll.area = area  # the rest of this synthetic object still needs it at teardown
     area.deleteLater()
+
+
+@pytest.fixture
+def tall_panel(qtbot):
+    """A short card, a card far taller than the panel (a long list), and a card under it."""
+    from PySide6.QtWidgets import QLabel
+
+    host = QWidget()
+    qtbot.addWidget(host)
+    outer = QVBoxLayout(host)
+    area = QScrollArea()
+    area.setWidgetResizable(True)
+    area.setFrameShape(QFrame.Shape.NoFrame)
+    body = QWidget()
+    column = QVBoxLayout(body)
+    column.setSpacing(12)
+    cards = []
+    for index, height in enumerate((80, 900, 70)):
+        column.addWidget(QLabel(f"Grup {index}"))
+        card = QFrame()
+        card.setProperty("kind", "card")
+        card.setFixedHeight(height)
+        column.addWidget(card)
+        cards.append(card)
+    column.addStretch(1)
+    area.setWidget(body)
+    outer.addWidget(area, 1)
+    scroller = CardScroll(area)
+    host.resize(320, 360)
+    host.show()
+    _settle()
+    return host, area, scroller, cards
+
+
+def _visible_part(area: QScrollArea, card: QWidget):
+    port = area.viewport()
+    box = card.rect().translated(card.mapTo(port, QPoint(0, 0)))
+    return _shown(area).intersected(box)
+
+
+def test_a_card_taller_than_the_panel_scrolls_through_to_its_bottom(tall_panel):
+    _host, area, scroller, (first, tall, last) = tall_panel
+    bar = area.verticalScrollBar()
+    stops = scroller.stops()
+    assert stops == sorted(set(stops)) and len(stops) > 3  # stops inside the tall card
+    bottoms = set()
+    for _ in range(len(stops) + 3):  # the wheel, to the end and past it
+        port = area.viewport().height()
+        if tall.y() <= bar.value() < tall.y() + tall.height() - port // 2:  # it is in view
+            part = _visible_part(area, tall)
+            assert not part.isEmpty()  # never masked away
+            bottoms.add(part.bottom() == tall.mapTo(area.viewport(), QPoint(0, 0)).y()
+                        + tall.height() - 1)
+        _wheel(area.viewport(), -1)
+        _settle()
+    assert True in bottoms  # its bottom was reached
+    assert bar.value() == bar.maximum() == stops[-1]
+    assert _visible_part(area, last).height() == last.height()  # the last card, whole
+    assert not scroller.more_below()
+
+
+def test_the_scroll_bar_reaches_every_part_of_a_tall_card(tall_panel):
+    _host, area, scroller, (_first, tall, _last) = tall_panel
+    bar = area.verticalScrollBar()
+    for _ in range(len(scroller.stops()) + 2):
+        bar.triggerAction(QAbstractSlider.SliderAction.SliderSingleStepAdd)
+        _settle()
+        assert bar.value() in scroller.stops()
+    assert bar.value() == bar.maximum()
+    port = area.viewport().height()
+    assert bar.value() + port > tall.y() + tall.height()
+
+
+def test_focus_inside_a_tall_card_does_not_jump_back_to_its_top(tall_panel):
+    _host, area, scroller, (_first, tall, _last) = tall_panel
+    field = QLineEdit(tall)
+    field.move(8, 600)
+    field.show()
+    _settle()
+    for _ in range(4):
+        _wheel(area.viewport(), -1)
+        _settle()
+    value = area.verticalScrollBar().value()
+    assert value > tall.y()
+    scroller.reveal(field)
+    _settle()
+    shown = area.verticalScrollBar().value()
+    assert shown <= 600 + tall.y() and shown + area.viewport().height() > 600 + tall.y()

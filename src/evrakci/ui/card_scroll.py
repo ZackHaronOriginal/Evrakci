@@ -8,6 +8,10 @@ A side panel whose cards do not fit (150 % text on a short window) scrolls card 
   boundaries ("stops"). A stop is the top of a card's group (its group label included);
 - while more content lies below, a 1 px `stroke` hairline sits above the pinned button group.
 
+A card taller than the panel itself (a long variable list on a short window) can never be
+shown whole: the panel then scrolls through it, half a panel at a time, down to where its
+bottom meets the panel's, and it is not masked while it is in view.
+
 When everything fits (100 % text) there is no mask, no hairline and no scrolling, so nothing
 changes. A "card" is a widget with `kind == "card"` (chrome.card); content between two cards,
 such as a group label, belongs to the card below it, and content after the last card belongs
@@ -26,6 +30,7 @@ from evrakci.ui import theme
 
 WHEEL_NOTCH = 120  # one wheel notch in angleDelta units: one card
 GROUP_GAP = 16  # a group label sits at most this far above its card (A: 0 to s2)
+TALL_STEP = 0.5  # inside a card taller than the panel, one stop is this share of the panel
 
 # One application-wide focusChanged hook for all panels, holding them weakly. With each panel
 # connecting its own bound method, windows built after others were torn down failed to read
@@ -159,11 +164,21 @@ class CardScroll(QObject):
             return [0]
         height = self._height()
         found = []
-        for stop, _bottom in self._units:
+        for stop, bottom in self._units:
             found.append(stop)
             if self._end - stop + 1 <= height:
                 break
+            if bottom - stop + 1 > height:  # taller than the panel: stops through it
+                last = bottom - height + 1  # where its bottom meets the panel's
+                step = max(1, int(height * TALL_STEP))
+                found.extend(range(stop + step, last, step))
+                found.append(last)
+                if self._end - last + 1 <= height:
+                    break
         return found
+
+    def _tall(self, stop: int, bottom: int) -> bool:
+        return bottom - stop + 1 > self._height()
 
     def shown_bottom(self, value: int | None = None) -> int | None:
         """The content y of the last fully shown card's bottom at scroll `value` (None when
@@ -171,6 +186,11 @@ class CardScroll(QObject):
         value = self.area.verticalScrollBar().value() if value is None else value
         limit = value + self._height() - 1
         bottoms = [bottom for stop, bottom in self._units if stop >= value and bottom <= limit]
+        for stop, bottom in self._units:  # a card too tall to fit is shown in part
+            if self._tall(stop, bottom) and stop <= limit and bottom >= value:
+                if bottom > limit:
+                    return None  # it runs past the panel: nothing to trim
+                bottoms.append(bottom)
         return max(bottoms) if bottoms else None
 
     def more_below(self) -> bool:
@@ -178,14 +198,18 @@ class CardScroll(QObject):
         if not self.scrollable():
             return False
         bottom = self.shown_bottom()
-        return bottom is None or bottom < self._end
+        if bottom is None:  # untrimmed: the panel shows down to its own bottom
+            bottom = self.area.verticalScrollBar().value() + self._height() - 1
+        return bottom < self._end
 
     # -- refreshing -----------------------------------------------------------------------
     def schedule(self) -> None:
         self._timer.start()
 
     def refresh(self) -> None:
-        self._measure()
+        # measure the content as the layout has it now: a list that grew (a long variable
+        # list filled in) can leave the cards' positions stale until the layout runs
+        self._sync()
         bar = self.area.verticalScrollBar()
         stops = self.stops()
         self._busy = True
@@ -326,7 +350,12 @@ class CardScroll(QObject):
         if unit[0] >= value and bottom is not None and unit[1] <= bottom:
             return  # already whole
         height = self._height()
-        if unit[0] < value:
+        if self._tall(*unit):  # it never shows whole: show the widget's top instead
+            if y < value + height and y + widget.height() > value:
+                return  # some of the widget is in view already (a long list: leave it)
+            fits = [s for s in stops if s <= y]
+            target = fits[-1] if fits else stops[0]
+        elif unit[0] < value:
             target = max((s for s in stops if s <= unit[0]), default=stops[0])
         else:
             target = next((s for s in stops if unit[1] - s + 1 <= height), stops[-1])
@@ -358,6 +387,7 @@ class CardScroll(QObject):
             return False
         kind = event.type()
         if kind == QEvent.Type.Wheel and obj is self.area.viewport():
+            self._sync()
             if not self.scrollable():
                 return False
             self._wheel += event.angleDelta().y()

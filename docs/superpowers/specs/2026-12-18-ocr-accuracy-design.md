@@ -125,3 +125,51 @@ Time per crop didn't change (about 0.11 s).
 - The pages are generated. Real scans have stamps, colour backgrounds and handwriting,
   which this benchmark doesn't model.
 - Lines under ~9 px stay hard: about a third of the small crops still miss an exact match.
+
+## Real scans (follow-up, same day)
+
+The owner reported template boxes coming back empty on a real batch: 286 one-page copier
+scans. Only counts are recorded here. The files are confidential and stayed outside the
+repository.
+
+**What the scans are like:** 284 of the 286 store a ~300 dpi image tagged **96 dpi**, so
+each page claims to be about 600–670 × 850–910 mm. A 300 dpi render made the text about
+3× too large: lines around 100 px tall, and 72-megapixel pages. The other two are text PDFs
+of a plausible size. The pages are dense photocopies, so any box clips the lines above and
+below its value.
+
+**Why boxes showed empty:** a value is shown empty when its confidence is under the
+template minimum (0.70). It wasn't a crash, and the 20 px border and line fit from this
+morning made no difference here. The old and new box reads gave the same results on these
+pages. The low confidence came from two things:
+
+1. Slivers of the neighbouring lines, cut by the box's top or bottom edge, read as junk at
+   0.0–0.6. They pulled the average down and added junk characters.
+2. Text 3× larger than Tesseract's preferred size.
+
+**Changes:**
+
+- `drop_cut_fragments`: in a box read, words cut by the **top or bottom** edge that are
+  read under 0.70 are left out, as long as a word clear of both edges remains. Words at the
+  left and right edges stay, since a tight box ends at its value on purpose.
+- `render.OVERSAMPLED`: when a page is one scanned image and longer than 500 mm (A3 is
+  420 mm), the render records how much it oversampled the scan. Tesseract then reads the
+  page, box or band at the scan's own size (`at_scan_size`), and word boxes are mapped back,
+  so millimetres and templates are unchanged.
+
+**Measured on the real scans:**
+
+| Path | Before | After |
+|---|---|---|
+| Plain boxes, 102 on 30 pages: word read | 83 | 92 |
+| Plain boxes: shown empty (< 0.70) | 32 | 19 |
+| Plain boxes: junk in the value | 21 | 6 |
+| Whole page, 8 pages, words vs the scanner's text layer: recall / precision | 0.775 / 0.757 | 0.817 / 0.792 |
+| Whole page: time for the 8 pages | 106 s | 52 s |
+| Label mode, 11 pages: label found / value shown | 10 / 7 | 10 / 9 |
+| Label mode: time | 91 s | 43 s |
+
+The scanner's own text layer is poor on Turkish letters, so it serves only as a rough
+reference. Labels for the label test came from a separate high-confidence read at another
+resolution. Export OCR (OCRmyPDF) already reads at the image's own pixels and needed no
+change. The generated-crop benchmark above reads the same with these changes.

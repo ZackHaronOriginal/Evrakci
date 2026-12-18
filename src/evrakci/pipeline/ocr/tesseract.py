@@ -436,6 +436,11 @@ class TesseractEngine:
     def read_region(self, image: Image.Image) -> Reading:
         return reading_from_words(self._run(image, psm=6))
 
+    def read_block(self, image: Image.Image) -> list[Word]:
+        """Words of a small image read as one block of text (as `read_region` reads it), with
+        their boxes: used for a line the whole-page reading garbled."""
+        return self._run(image, psm=6)
+
 
 def default_engine() -> TesseractEngine:
     data = default_tessdata()

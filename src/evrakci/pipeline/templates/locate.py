@@ -26,9 +26,16 @@ STRIP_ROW_INK = 0.05  # a row belongs to the text line when this share of its wi
 STRIP_PAD_PX = 2
 
 
-def QUICK_RIGHT(line_h_mm: float) -> tuple[float, float, float, float]:  # noqa: N802
-    """Sağında: the rest of the label's line, 80 mm long."""
-    return (1.0, -1.0, 80.0, line_h_mm + 1.0)
+MIN_RIGHT_MM = 2.0  # the shortest Sağında range, so the range is never empty
+
+
+def QUICK_RIGHT(  # noqa: N802
+    line_h_mm: float, right_edge_mm: float
+) -> tuple[float, float, float, float]:
+    """Sağında: the rest of the label's line, up to the search area's right edge.
+    `right_edge_mm` is that edge measured from the label's right edge (a long ünvan can run
+    across the whole page, so no fixed length is enough)."""
+    return (1.0, -1.0, max(right_edge_mm, MIN_RIGHT_MM), line_h_mm + 1.0)
 
 
 def QUICK_BELOW(  # noqa: N802
@@ -51,7 +58,8 @@ def quick_range(
     line_mm: float = LINE_HEIGHT_MM,
     label_mm: float = LABEL_WIDTH_MM,
 ) -> tuple[float, float, float, float]:
-    """The value range of a quick fill: kind "right" (Sağında) or "below" (Altında).
+    """The value range of a quick fill: kind "right" (Sağında) or "below" (Altında); both reach
+    the search area's right edge.
 
     With the label's measured box `label_px` (pixels at `dpi`), its height and width are the
     label's own and the search area's right edge is measured from the label's right edge. Without
@@ -65,10 +73,48 @@ def quick_range(
     else:
         right = search_mm[2] - search_mm[0] - label_mm
     if kind == "right":
-        return QUICK_RIGHT(round(line_mm, 2))
+        return QUICK_RIGHT(round(line_mm, 2), round(right, 2))
     if kind == "below":
         return QUICK_BELOW(round(line_mm, 2), round(label_mm, 2), round(max(right, 1.0), 2))
     raise ValueError(kind)
+
+
+SMALL_LINE_MM = 3.5  # a band of ink at most this tall is small text, read again on its own
+BAND_MIN_PX = 4  # thinner bands are rules or specks, not text
+BAND_MERGE_PX = 3  # bands this close are one line (accents above, cedillas below)
+BAND_ROW_INK = 0.002  # a row is part of a band when this share of its width is ink
+BAND_PAD_PX = 6
+MAX_BANDS = 60  # a page of fine print is not read line by line past this many bands
+
+
+def small_text_bands(gray: Image.Image, area: Box, dpi: int = DPI) -> list[Box]:
+    """The lines of small text inside `area` (pixels), top to bottom: runs of inked rows at
+    most SMALL_LINE_MM tall, each cut to its ink left and right and padded, within `area`.
+
+    Whole-page OCR can garble or drop a tiny, condensed line that it reads well when given
+    the line alone; these are the boxes to give it.
+    """
+    ink = _ink(gray, area)
+    if not ink.size:
+        return []
+    rows = ink.sum(axis=1) > max(3, ink.shape[1] * BAND_ROW_INK)
+    runs: list[list[int]] = []
+    for y in np.flatnonzero(rows):
+        if runs and y - runs[-1][1] <= BAND_MERGE_PX:
+            runs[-1][1] = int(y) + 1
+        else:
+            runs.append([int(y), int(y) + 1])
+    tallest = _mm(SMALL_LINE_MM, dpi)
+    bands = []
+    for y0, y1 in runs:
+        if not BAND_MIN_PX <= y1 - y0 <= tallest:
+            continue
+        cols = np.flatnonzero(ink[y0:y1].any(axis=0))
+        bands.append((max(area[0], area[0] + int(cols[0]) - BAND_PAD_PX),
+                      max(area[1], area[1] + y0 - BAND_PAD_PX),
+                      min(area[2], area[0] + int(cols[-1]) + 1 + BAND_PAD_PX),
+                      min(area[3], area[1] + y1 + BAND_PAD_PX)))
+    return bands[:MAX_BANDS]
 
 
 @dataclass(frozen=True)

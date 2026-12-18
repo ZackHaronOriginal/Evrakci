@@ -7,12 +7,12 @@ empty, and every reading is kept so the reviewer can choose.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
 from PIL import Image
 
-from evrakci.pipeline.ocr.engine import OcrEngine
+from evrakci.pipeline.ocr.engine import OcrEngine, Word
 from evrakci.pipeline.ocr.metrics import normalize
 from evrakci.pipeline.render import DPI, mm_box_to_pixels
 from evrakci.pipeline.templates.label_lists import resolved_labels
@@ -22,6 +22,7 @@ from evrakci.pipeline.templates.locate import (
     Line,
     find_label,
     label_places,
+    small_text_bands,
     strip_region,
     text_lines,
     value_region,
@@ -62,10 +63,33 @@ class LabelFinding:
     label: Box | None = None  # where the label was found, in pixels
 
 
+BandLines = Callable[[Box], Iterator[list[Line]]]  # the small-text lines of a search area
+
+
+def _band_words(engine: OcrEngine, page: Image.Image, band: Box) -> list[Word]:
+    """The words of one band of the page, read on their own, in page pixels."""
+    read = getattr(engine, "read_block", None) or engine.read_page
+    x, y = band[0], band[1]
+    return [Word(w.text, (w.box[0] + x, w.box[1] + y, w.box[2] + x, w.box[3] + y),
+                 w.confidence) for w in read(page.crop(band))]
+
+
 def _find(section: Section, page: Image.Image, lines: list[Line], labels: list[str],
-          template: Template) -> LabelMatch | None:
+          template: Template, bands: BandLines | None = None
+          ) -> tuple[LabelMatch | None, list[Line]]:
+    """The label and the lines it was found in. The whole-page words are tried first; when
+    the label is not there, each line of small text in the search area is read on its own
+    (whole-page OCR garbles tiny, condensed text that it reads well alone)."""
     search = mm_box_to_pixels(section.box_mm, page.size)
-    return find_label(lines, labels, search, template.equivalents) if search else None
+    if search is None:
+        return None, lines
+    match = find_label(lines, labels, search, template.equivalents)
+    if match is None and bands is not None:
+        for band in bands(search):
+            match = find_label(band, labels, search, template.equivalents)
+            if match is not None:
+                return match, band
+    return match, lines
 
 
 def _value_box(section: Section, match: LabelMatch, page: Image.Image) -> Box | None:
@@ -88,7 +112,8 @@ def _matched_text(lines: list[Line], box: Box) -> str:
 
 
 def _read_label(section: Section, number: int, page: Image.Image, lines: list[Line],
-                template: Template, engine: OcrEngine, lists, report=None) -> SectionReading:
+                template: Template, engine: OcrEngine, lists, report=None,
+                bands: BandLines | None = None) -> SectionReading:
     anchor = section.anchor
     missing = None  # why the named shared list could not be used
     try:
@@ -97,7 +122,7 @@ def _read_label(section: Section, number: int, page: Image.Image, lines: list[Li
         labels, missing = list(anchor.labels), str(error)
         if not labels:
             return SectionReading(number, "", 0.0, missing)
-    match = _find(section, page, lines, labels, template)
+    match, lines = _find(section, page, lines, labels, template, bands)
     if match is None:
         return SectionReading(number, "", 0.0, missing or
                               "Etiket bulunamadı: " + ", ".join(labels))
@@ -136,6 +161,19 @@ def read_document(
             images[index] = page_image(index)
         return images[index]
 
+    band_lines: dict[tuple[int, Box], list[Line]] = {}  # each band OCR'd once per page
+    grays: dict[int, Image.Image] = {}
+
+    def bands_of(index: int, page: Image.Image) -> BandLines:
+        def lines_in(search: Box) -> Iterator[list[Line]]:
+            if index not in grays:
+                grays[index] = page.convert("L")
+            for band in small_text_bands(grays[index], search):
+                if (index, band) not in band_lines:
+                    band_lines[index, band] = text_lines(_band_words(engine, page, band))
+                yield band_lines[index, band]
+        return lines_in
+
     values = {}
 
     def clean(text: str, on: bool) -> str:
@@ -157,7 +195,8 @@ def read_document(
 
                 reading = _read_label(section, number, page, lines_of(index, page),
                                       template, engine, lists,
-                                      report if on_label is not None else None)
+                                      report if on_label is not None else None,
+                                      bands_of(index, page))
                 text, confidence, problem = reading.text, reading.confidence, reading.problem
             else:
                 box = mm_box_to_pixels(section.box_mm, page.size)

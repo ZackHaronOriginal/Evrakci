@@ -102,7 +102,8 @@ def test_count_counts_distinct_places():
 
 
 def test_quick_fills():
-    assert QUICK_RIGHT(4.0) == (1.0, -1.0, 80.0, 5.0)
+    assert QUICK_RIGHT(4.0, 150.0) == (1.0, -1.0, 150.0, 5.0)
+    assert QUICK_RIGHT(4.0, 0.5) == (1.0, -1.0, 2.0, 5.0)  # never an empty range
     assert QUICK_BELOW(4.0, 22.0, 150.0) == (-22.0, 4.0, 150.0, 16.0)
 
 
@@ -225,13 +226,40 @@ def test_quick_range_uses_the_measured_label_or_the_assumed_one():
     from evrakci.pipeline.templates.locate import quick_range
 
     search = (20.0, 30.0, 80.0, 40.0)
-    assert quick_range("right", search) == (1.0, -1.0, 80.0, 5.0)  # 4 mm line assumed
+    assert quick_range("right", search) == (1.0, -1.0, 38.0, 5.0)  # 4 mm line, 22 mm label
     assert quick_range("below", search) == (-22.0, 4.0, 38.0, 16.0)  # 22 mm label assumed
     label = (300, 380, 520, 440)  # measured: 220 x 60 px at 300 dpi
     right = quick_range("right", search, label, 300)
-    assert right == (1.0, -1.0, 80.0, 6.08)
+    assert right[:2] == (1.0, -1.0) and right[3] == 6.08
+    assert right[2] == pytest.approx(80.0 - 520 / 300 * 25.4, abs=0.01)  # to the area's edge
     below = quick_range("below", search, label, 300)
     assert below[:2] == (-18.63, 5.08) and below[3] == 17.08
     assert below[2] == pytest.approx(80.0 - 520 / 300 * 25.4, abs=0.01)
     with pytest.raises(ValueError):
         quick_range("left", search)
+
+
+def test_whole_page_saginda_reaches_past_80_mm():
+    from evrakci.pipeline.templates.locate import quick_range
+
+    label = (120, 900, 400, 930)  # "Firma Unvanı:" near the left edge of an A4 page
+    right = quick_range("right", (0.0, 0.0, 210.0, 297.0), label, 300)
+    assert right[2] == pytest.approx(210.0 - 400 / 300 * 25.4, abs=0.01) and right[2] > 170
+
+
+def test_small_text_bands_keep_only_small_lines_cut_to_their_ink():
+    from PIL import ImageDraw
+
+    from evrakci.pipeline.templates.locate import small_text_bands
+
+    img = Image.new("L", (2480, 3508), 255)
+    d = ImageDraw.Draw(img)
+    d.rectangle((120, 900, 2360, 920), fill=0)  # small line (21 px, under 3.5 mm)
+    d.rectangle((300, 896, 310, 897), fill=0)  # an accent 2 px above it: the same line
+    d.rectangle((200, 1200, 900, 1260), fill=0)  # normal text (61 px): left to page OCR
+    d.rectangle((100, 1500, 2000, 1501), fill=0)  # a rule: not text
+    bands = small_text_bands(img, (0, 0, 2480, 3508))
+    assert bands == [(114, 890, 2367, 927)]
+    assert small_text_bands(img, (0, 1000, 2480, 3508)) == []  # outside the area
+    inside = small_text_bands(img, (500, 0, 1000, 3508))
+    assert inside == [(500, 894, 1000, 927)]  # clipped to the area (the accent is outside)

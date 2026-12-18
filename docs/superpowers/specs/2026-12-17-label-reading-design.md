@@ -112,7 +112,7 @@ nothing to explain: "Etiket bu alanda aranır."
 3. **Place the value region** from the matched label's pixel box and the section's `range_mm`: the rectangle
    `x0..x1` mm from the label's right edge and `y0..y1` mm from the label line's top edge, converted with the
    page's DPI and clipped to the page. Two quick fills set the range for the common cases:
-   - **Sağında** (right): `(1, -1, 80, line height + 1)`, the rest of the label's line, 80 mm long;
+   - **Sağında** (right): `(1, -1, search area right edge, line height + 1)`, the rest of the label's line up to the search area's right edge (was a fixed 80 mm, too short for long ünvans);
    - **Altında** (below): `(-label width, line height, search area's right edge, line height + 12)`, the line
      under the label.
    The user then widens or moves the range on the example page; the range, not the quick fill, is stored.
@@ -319,7 +319,7 @@ All with synthetic pages (`samples/synthetic/`, the `synthetic.py` helper), neve
 5. Strip: label line height + 15 %, row ink threshold 5 %, ends at a blank gap of 8 mm (user-settable) or the
    the range's right end.
 11. A suffix is removed only at the end of a value, once, longest first; only on variables that opt in.
-12. Quick fills: Sağında = rest of the line, 80 mm; Altında = the next line, 12 mm tall.
+12. Quick fills: Sağında = rest of the line, to the search area's right edge; Altında = the next line, 12 mm tall.
 6. Coloured-ink removal is off by default.
 7. A value that fails its shapes is flagged, never changed; a one-substitution fix is only a suggestion.
 8. A grouping key that fails its shapes counts as unreadable: it never cuts on its own.

@@ -101,7 +101,9 @@ def test_typing_the_first_label_makes_a_label_section_in_one_undo_step(screen):
     _type_labels(screen, "Şube ünvanı\nÜnvanı\n")
     anchor = _section(screen).anchor
     assert anchor.labels == ["Şube ünvanı", "Ünvanı"] and anchor.shared is None
-    assert anchor.range_mm[:3:2] == (1.0, 80.0)  # Sağında is the starting range
+    # Sağında is the starting range: to the search area's right edge
+    assert anchor.range_mm[0] == 1.0
+    assert anchor.range_mm[2] in (38.0, round(SEARCH_MM[2] - LABEL_PX[2] / 300 * 25.4, 2))
     assert _steps(screen) == steps + 1
     assert _saved(screen).variable("Firma").sections[0].anchor.labels == ["Şube ünvanı", "Ünvanı"]
     assert [ln for ln in screen.side.label.labels.toPlainText().splitlines()] \
@@ -141,11 +143,12 @@ def test_sagında_and_altında_follow_the_label_as_measured_on_the_example(scree
     steps = _steps(screen)
     card.right.click()
     h = (LABEL_PX[3] - LABEL_PX[1]) / 300 * 25.4
-    assert _section(screen).anchor.range_mm == pytest.approx((1.0, -1.0, 80.0, round(h, 2) + 1.0))
+    edge = SEARCH_MM[2] - LABEL_PX[2] / 300 * 25.4  # the search area's edge from the label's
+    assert _section(screen).anchor.range_mm == pytest.approx(
+        (1.0, -1.0, round(edge, 2), round(h, 2) + 1.0))
     assert _steps(screen) == steps + 1
     card.below.click()
     w = (LABEL_PX[2] - LABEL_PX[0]) / 300 * 25.4
-    edge = SEARCH_MM[2] - LABEL_PX[2] / 300 * 25.4  # the search area's edge from the label's
     got = _section(screen).anchor.range_mm
     assert got == pytest.approx((-round(w, 2), round(h, 2), round(edge, 2), round(h, 2) + 12.0),
                                 abs=0.02)

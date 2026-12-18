@@ -45,7 +45,8 @@ def test_label_section_happy_path_and_back_to_box(tmp_path, capsys):
     assert "etiket bölümü oldu" in capsys.readouterr().out
     section = shown(run, capsys, tid)["variables"][0]["sections"][0]
     assert section["anchor"]["labels"] == ["Şube ünvanı", "Ünvanı"]
-    assert section["anchor"]["range_mm"] == [1.0, -1.0, 80.0, 5.0]  # Sağında is the default
+    # Sağında is the default: to the search area's right edge (a 22 mm label is assumed)
+    assert section["anchor"]["range_mm"] == [1.0, -1.0, 168.0, 5.0]
     assert section["box_mm"] == [10, 10, 200, 100] and section["sensitive"] is True
     assert run("goster", tid) == 0
     out = capsys.readouterr().out

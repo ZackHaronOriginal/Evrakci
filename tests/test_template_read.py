@@ -386,3 +386,108 @@ def test_one_label_section_reads_the_label_at_two_positions():
     other = read_document(t, 1, lambda _i: pages[1], TesseractEngine())
     key = t.variables[0].key
     assert "Gebze" in got[key].value and "Darıca" in other[key].value
+
+
+# -- small text the whole-page reading misses -----------------------------------------------------
+
+from PIL import ImageDraw  # noqa: E402
+
+
+class SmallTextEngine(LabelEngine):
+    """The whole page reads garbled; a band read (any smaller image) finds the label in it."""
+
+    def __init__(self, band_words, page_words=()):
+        super().__init__(list(page_words), ("ÖRNEK A.Ş. ORHANGAZİ ŞUBESİ", 0.9))
+        self.band_words = band_words
+        self.band_calls = []
+
+    def read_page(self, image):
+        if image.size == A4:
+            return super().read_page(image)
+        self.band_calls.append(image.size)
+        return list(self.band_words)
+
+
+def small_line_page():
+    """A page with one thin (2 mm) line of ink at y 900, x 120 to 2360."""
+    img = Image.new("L", A4, 255)
+    ImageDraw.Draw(img).rectangle((120, 900, 2360, 920), fill=0)
+    return img
+
+
+def test_label_missed_on_the_whole_page_is_found_in_its_text_band():
+    page = small_line_page()
+    # words in the band image's own pixels: the band starts at the line minus its padding
+    engine = SmallTextEngine([Word("Firma", (10, 6, 60, 26), 0.9),
+                              Word("Unvanı:", (64, 6, 130, 26), 0.9)],
+                             page_words=[w("Frma", 120, 900, 50)])
+    t = label_template("Firma Unvanı:")
+    found = []
+    values = read_document(t, 1, lambda _i: page, engine, on_label=found.append)
+    value = values[t.variables[0].key]
+    assert value.value == "ÖRNEK A.Ş. ORHANGAZİ ŞUBESİ" and not value.flagged
+    assert engine.page_calls == 1 and len(engine.band_calls) == 1
+    (finding,) = found
+    assert finding.text == "Firma Unvanı:"
+    label = finding.label
+    assert 120 <= label[0] < 160 and 890 <= label[1] <= 905 and label[3] <= 930
+    assert finding.region[0] > label[2]  # the value is read right of the label, on the page
+
+
+def test_band_reads_are_kept_for_every_section_of_the_page():
+    engine = SmallTextEngine([Word("Başka", (10, 6, 60, 26), 0.9)])
+    t = label_template("Firma Unvanı:")
+    t.add_variable("Adres")
+    t.add_section("Adres", Section(1, (0.0, 0.0, 210.0, 297.0),
+                                   anchor=Anchor(["Adres"], None, (1.0, -1.0, 80.0, 6.0))))
+    page = small_line_page()
+    read_document(t, 1, lambda _i: page, engine)
+    assert len(engine.band_calls) == 1  # the band was read once, not once per section
+
+
+def test_label_found_on_the_whole_page_reads_no_band():
+    engine = SmallTextEngine([], page_words=[w("Şube", 120, 900, 120)])
+    page = small_line_page()
+    read_by_name(label_template("Şube"), 1, lambda _i: page, engine)
+    assert engine.band_calls == []
+
+
+def test_normal_sized_lines_are_not_read_again():
+    img = Image.new("L", A4, 255)
+    ImageDraw.Draw(img).rectangle((120, 900, 2360, 960), fill=0)  # 5 mm tall: normal text
+    engine = SmallTextEngine([Word("Şube", (10, 6, 60, 26), 0.9)])
+    value = read_by_name(label_template("Şube"), 1, lambda _i: img, engine)["Ünvan"]
+    assert engine.band_calls == [] and value.flagged
+
+
+@needs_tesseract
+def test_real_tesseract_finds_a_small_condensed_label_the_page_reading_misses():
+    from PIL import ImageFilter, ImageFont
+
+    from evrakci.pipeline.ocr.synthetic import find_font
+    from evrakci.pipeline.ocr.tesseract import TesseractEngine
+    from evrakci.pipeline.templates.locate import find_label, text_lines
+
+    text = ("Firma Unvanı: ÖRNEK GIDA TEKSTİL İNŞAAT TURİZM NAKLİYAT OTOMOTİV ENERJİ "
+            "SANAYİ VE TİCARET ANONİM ŞİRKETİ ORHANGAZİ ŞUBESİ")
+    font = ImageFont.truetype(str(find_font()), 60)
+    probe = Image.new("L", (8000, 120), 255)
+    draw = ImageDraw.Draw(probe)
+    box = draw.textbbox((0, 0), text, font=font)
+    draw.text((0, 0), text, fill=0, font=font)
+    # squeezed to 10 px high across nearly the whole page width, as on a real tax plate
+    line = probe.crop((0, box[1], box[2], box[3])).resize((2240, 10), Image.LANCZOS)
+    page = Image.new("L", A4, 255)
+    page.paste(line, (120, 900))
+    big = ImageFont.truetype(str(find_font()), 48)
+    ImageDraw.Draw(page).text((200, 300), "VERGİ LEVHASI", fill=0, font=big)
+    ImageDraw.Draw(page).text((200, 1200), "Vergi Dairesi: Gebze", fill=0, font=big)
+    page = page.filter(ImageFilter.GaussianBlur(0.7))
+    engine = TesseractEngine()
+    # the bug: the whole-page reading does not find the label
+    assert find_label(text_lines(engine.read_page(page)), ["Firma Unvanı:"]) is None
+    found = []
+    t = label_template("Firma Unvanı:")
+    values = read_document(t, 1, lambda _i: page, engine, on_label=found.append)
+    assert found and 110 <= found[0].label[0] <= 140 and 890 <= found[0].label[1] <= 915
+    assert values[t.variables[0].key].readings[0].problem != "Etiket bulunamadı: Firma Unvanı:"

@@ -164,3 +164,27 @@ def test_random_batches_match_the_full_read(seed):
             keys.append(None)
     expected, got, full, fast, _ = full_and_fast(keys, max_span=6)
     assert got == expected and fast <= full
+
+
+def test_a_near_key_is_read_around_and_grouped_as_the_full_read_does():
+    # tolerance links "1111111112" to the run's key; the fast split never closes a gap on it
+    keys = runs_of(("1111111111", 7), ("1111111112", 1), ("1111111111", 13))
+    expected, got, full, fast, result = full_and_fast(keys, max_span=6)
+    assert got == expected  # tolerance makes it one firm in both
+    assert not {"a/6", "a/7", "a/8"} & result.skipped  # probed at 7, read around it
+
+
+def test_applying_a_fast_plan_drops_the_stale_values_of_skipped_pages():
+    from evrakci.pipeline.templates.values import VariableValue
+
+    keys = runs_of(("1111111111", 20))
+    t = template()
+    job, ids, page_image = batch(keys)
+    stale = VariableValue("9999999999", 0.99, 0, False)
+    for pid in ids:
+        job.page_values[pid] = {t.variables[0].key: stale}
+    result = read_runs(job, t, ids, page_image, KeyEngine(keys), SplitOptions(fast=True))
+    plan = build_plan(job, t, ids, {"a": "a.pdf"}, skipped=result.skipped)
+    apply_plan(job, t, plan)
+    assert result.skipped and not any(pid in job.page_values for pid in result.skipped)
+    assert all(v[t.variables[0].key].value == "1111111111" for v in job.page_values.values())

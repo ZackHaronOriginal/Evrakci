@@ -653,12 +653,29 @@ class YukleScreen(QWidget):
             if not ok:
                 return
             tie = dict(TIE_CHOICES).get(label, "ad")
+        if order == "pdf":  # every PDF is opened for its date: in a worker, not here
+            def failed(_message: str) -> None:
+                self._tell("Klasör okunamadı. Klasörün açık olduğundan emin olup yeniden "
+                           "deneyin.", "kontrol")
+
+            started = run_background(
+                self, lambda _progress: sorted_pdfs(Path(folder), order, recursive=True,
+                                                    tie=tie),
+                title="PDF tarihleri okunuyor", name=Path(folder).name,
+                on_done=lambda pdfs: self._folder_listed(folder, pdfs), on_failed=failed)
+            if started is None:
+                self.refused.emit(BUSY_REASON)
+            return
         try:
             pdfs = sorted_pdfs(Path(folder), order, recursive=True, tie=tie)
         except OSError:
             self._tell("Klasör okunamadı. Klasörün açık olduğundan emin olup yeniden deneyin.",
                        "kontrol")
             return
+        self._folder_listed(folder, pdfs)
+
+    def _folder_listed(self, folder: str, pdfs: list[Path]) -> None:
+        """The folder's PDFs, in the chosen order, become a job or batches."""
         prefs = getattr(self.window_, "prefs", None)
         if prefs is not None:
             prefs.add_recent_folder(folder)

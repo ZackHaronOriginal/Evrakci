@@ -32,12 +32,16 @@ def true_cuts(keys):
 
 
 def check_safe(keys, result, span):
-    """Every unread page lies between two read pages of one key at most `span` apart."""
+    """Every unread page lies between two read pages of one key (read key-less pages between
+    them aside), and at most `span` pages are left unread in a row."""
     read = sorted(result.read)
+    keyed = [i for i in read if keys[i] is not None]
     for low, high in zip(read, read[1:], strict=False):
         if high - low > 1:
-            assert keys[low] is not None and keys[low] == keys[high], (low, high)
-            assert high - low - 1 <= span  # pages left unread in a row
+            assert high - low - 1 <= span, (low, high)  # pages left unread in a row
+            left = max(i for i in keyed if i <= low)
+            right = min(i for i in keyed if i >= high)
+            assert keys[left] == keys[right], (low, high)
 
 
 def test_long_runs_are_closed_with_few_reads():
@@ -190,3 +194,15 @@ def test_hints_on_most_pages_are_ignored():
     keys = pages(("A", 37), ("B", 20))
     everywhere = [1.0] * len(keys)
     assert run(keys, max_span=64, hints=everywhere).read == run(keys, max_span=64).read
+
+
+def test_a_key_less_page_at_full_stride_reads_on_for_a_key():
+    # the gallop reaches full stride (span) on a long run; a blank page sits where it lands
+    keys = pages(("A", 40))
+    keys[12] = None  # probes from 0 at span 4: 1, 3, 7, 12 -> blank, so 13 is read next
+    result = run(keys, max_span=4, lookahead=2, predict=False)
+    assert 12 in result.read and 13 in result.read
+    assert list(result.cuts) == []
+    # it closed the gap on page 13 instead of binary searching back from the blank
+    assert not {9, 10, 11} <= result.read
+    check_safe(keys, result, 4)

@@ -49,10 +49,13 @@ def pdf_creation_date(path: Path) -> float | None:
                           int(minute or 0), int(second or 0), tzinfo=UTC)
     except ValueError:
         return None
-    if sign in ("+", "-"):
-        offset = timedelta(hours=int(zh or 0), minutes=int(zm or 0))
-        moment -= offset if sign == "+" else -offset
-    return moment.timestamp()
+    try:
+        if sign in ("+", "-"):
+            offset = timedelta(hours=int(zh or 0), minutes=int(zm or 0))
+            moment -= offset if sign == "+" else -offset
+        return moment.timestamp()
+    except (OverflowError, ValueError, OSError):  # a date at the calendar's edge
+        return None
 
 
 def _file_value(path: Path, kind: str) -> float:

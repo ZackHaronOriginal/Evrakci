@@ -73,7 +73,9 @@ read**.
 - **Unreadable pages** count as key-less. They are stored as unreadable as today and are
   retried by the next run.
 - **Doubtful keys never close a gap:** only trusted keys (unflagged, confident, of the right
-  shape) are compared. "Same" uses the template's comparison key and its group tolerance.
+  shape) are compared, and a gap is closed only on the same comparison key. The template's
+  tolerance is left to the grouping: a near key (OCR noise, or another firm with a near
+  number) is read around, so firm linking sees it as a full read would.
 - **Hints.** A likely boundary (a new scanned file starts) is probed first in a binary search,
   on both of its sides. A hint only chooses where to read, never makes a cut, because several
   documents can share a file or a timestamp. Hints are ignored when more than a quarter of the
@@ -121,4 +123,8 @@ cannot be split with fewer reads than pages: every page is its own run.
   Raise the span for speed on batches that never interleave; lower it (0 = full read) for
   batches where one firm's short document can sit between two of another firm's pages.
 - Ünvan votes come from fewer pages, so a document's voted name has less support.
-- The pages not read carry no values; the plan lists them as `"skipped": true`.
+- The pages not read carry no values; the plan lists them as `"skipped": true`, and applying
+  it drops any older values they held, so they never vote later (Değerler inspector).
+- Firm names vote over fewer pages: a name-only page next to a cut can, rarely, be placed
+  differently than a full read would place it.
+- Ordering by the PDF's own date opens every file; Yükle does it in a worker.

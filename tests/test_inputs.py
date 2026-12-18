@@ -194,3 +194,20 @@ def test_the_tie_break_is_a_setting(tmp_path):
                                                                        "a.pdf"]
     with pytest.raises(ValueError):
         sorted_pdfs(tmp_path, "degistirme", tie="renk")
+
+
+def test_a_pdf_date_at_the_calendars_edge_is_no_date(monkeypatch, tmp_path):
+    import pypdfium2
+
+    class Doc:
+        def __init__(self, _path):
+            pass
+
+        def get_metadata_dict(self):
+            return {"CreationDate": "D:00010101000000+01'00'"}
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(pypdfium2, "PdfDocument", Doc)
+    assert inputs.pdf_creation_date(tmp_path / "x.pdf") is None

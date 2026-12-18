@@ -113,12 +113,14 @@ def _run_key(job: Job, template: Template, pid: str) -> tuple[tuple[str, str], .
     return found or None
 
 
-def _same_run(template: Template):
+def _same_run(_template: Template):
+    """Two run keys close a gap only when every shared key is the same comparison key. The
+    template's tolerance is left to the grouping: a near key (OCR noise, or another firm with
+    a near number) is read around instead, so firm linking sees it as a full read would."""
     def same(a: tuple[tuple[str, str], ...], b: tuple[tuple[str, str], ...]) -> bool:
         left, right = dict(a), dict(b)
         shared = left.keys() & right.keys()
-        return bool(shared) and all(
-            distance(left[var], right[var]) <= template.group_tolerance for var in shared)
+        return bool(shared) and all(left[var] == right[var] for var in shared)
     return same
 
 

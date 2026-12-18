@@ -152,8 +152,8 @@ def split_runs(
                 guess = 0
                 continue
             guess = 0
-            if k is None:  # read on for a key; the same key closes the gap
-                j = keyed_after(high, min(last, low + span))
+            if k is None:  # read on for a key; the same key closes the gap (the pages
+                j = keyed_after(high, last)  # read on are read: the gap stays before high)
                 if j is not None and same(probe(j), key):
                     low = j
                     continue

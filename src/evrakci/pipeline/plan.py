@@ -266,6 +266,9 @@ def apply_plan(job: Job, template: Template, plan: dict, lists=None) -> ApplyRes
     except (KeyError, TypeError, AttributeError) as error:
         raise PlanError("Plan dosyası bozuk veya eksik.") from error
     plan_pages = [p for pages, _ in groups for p in pages]
+    for pid in skipped:  # an earlier read's values (left unread now) must not vote later on
+        job.page_values.pop(pid, None)
+        job.page_value_sources.pop(pid, None)
     job.apply_template(plan_pages, template.id)
     job.set_group_marks(plan_pages, marks)
     edited = 0

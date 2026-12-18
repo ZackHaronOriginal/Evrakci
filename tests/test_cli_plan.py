@@ -249,3 +249,47 @@ def test_plan_olustur_refuses_a_missing_output_folder(tmp_path, capsys, monkeypa
     assert run("is", "plan-olustur", job, "--sablon", tid, "--cikti",
                str(tmp_path / "yok" / "p.json")) == 2
     assert "klasörü yok" in capsys.readouterr().err
+
+
+def test_plan_olustur_hizli_reads_fewer_pages_for_the_same_plan(tmp_path, capsys, monkeypatch):
+    run, last_line, tid = setup(tmp_path, capsys)
+    scans = tmp_path / "taramalar"
+    scans.mkdir()
+    make_pdf(scans / "tarama.pdf", [text_page(str(n)) for n in range(12)])
+    assert run("is", "olustur", "İş", "--klasor", str(scans)) == 0
+    job = last_line()
+    texts = ["1111111111"] * 7 + ["2222222222"] * 5
+
+    class ByPage(FakeEngine):
+        reads = 0
+
+        def read_region(self, image):
+            ByPage.reads += 1
+            return Reading(texts[self.order.pop(0)], 0.95)
+
+    engine = ByPage([])
+    engine.order = []
+    real = jobs.render_page
+
+    def render(path, index, rotation=0):
+        engine.order.append(index)
+        return real(path, index, rotation)
+
+    monkeypatch.setattr(jobs, "render_page", render)
+    monkeypatch.setattr(jobs, "default_engine", lambda: engine)
+    plan = tmp_path / "plan.json"
+    assert run("is", "plan-olustur", job, "--sablon", tid, "--cikti", str(plan), "--hizli",
+               "--atlama", "3") == 0
+    out = capsys.readouterr().out
+    written = json.loads(plan.read_text(encoding="utf-8"))
+    assert [len(g["pages"]) for g in written["groups"]] == [7, 5]
+    assert ByPage.reads < 12 and f"Hızlı bölme: {ByPage.reads} / 12 sayfa okundu" in out
+    assert sum(1 for p in written["pages"] if p.get("skipped")) == 12 - ByPage.reads
+    assert run("is", "plan-uygula", job, str(plan)) == 0
+
+
+def test_plan_olustur_refuses_a_negative_span(tmp_path, capsys):
+    run, last_line, tid = setup(tmp_path, capsys)
+    job = folder_job(tmp_path, run, last_line)
+    assert run("is", "plan-olustur", job, "--sablon", tid, "--cikti",
+               str(tmp_path / "p.json"), "--hizli", "--atlama", "-1") == 2

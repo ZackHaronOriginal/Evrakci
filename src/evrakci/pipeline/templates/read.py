@@ -47,6 +47,7 @@ def _page_index(section: Section, page_count: int) -> int | None:
 
 
 LEADING_DEBRIS = ":-. "  # layout left over from the label, not field values
+TRAILING_DEBRIS = ": "  # a stray colon after a value is never part of it
 REPEATED = "Etiket birden çok yerde bulundu"
 NO_VALUE = "Etiketin yanında yazı yok."
 EDIT_PENALTY = 0.1  # per edit the label match was off
@@ -138,7 +139,7 @@ def own_part(text: str, label: str, labels: list[str],
     value is split on "/" too, and the part in the place of the label part that is closest
     to the variable's other labels is kept. Anything else is returned unchanged."""
     parts = [p.strip() for p in label.split("/")]
-    values = [v.strip() for v in text.split("/")]
+    values = [v.strip(TRAILING_DEBRIS) for v in text.split("/")]
     own = [compare_key(other, equivalents) for other in labels if "/" not in other]
     if len(parts) < 2 or len(values) != len(parts) or not own:
         return text
@@ -166,7 +167,8 @@ def _read_label(section: Section, number: int, page: Image.Image, lines: list[Li
     if report is not None:
         report(_matched_text(lines, match.box), region, match.box)
     result = engine.read_region(page.crop(region)) if region is not None else None
-    text = normalize(result.text).lstrip(LEADING_DEBRIS) if result is not None else ""
+    text = (normalize(result.text).lstrip(LEADING_DEBRIS).rstrip(TRAILING_DEBRIS)
+            if result is not None else "")
     text = own_part(text, match.label, labels, template.equivalents)
     if not text:
         return SectionReading(number, "", 0.0, NO_VALUE)

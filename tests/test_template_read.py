@@ -569,3 +569,19 @@ def test_real_tesseract_splits_a_combined_label_on_a_generated_page():
     # digits jumps between builds and scales, so whether it clears 0.70 is not tested here
     assert values["Mersis No"].readings[0].text == "0123456789012345"
     assert values["Ticaret Sicil No"].readings[0].text == "0345"
+
+
+@pytest.mark.parametrize("read", [": Örnek A.Ş.", "Örnek A.Ş. :", ": Örnek A.Ş.:"])
+def test_stray_colons_around_a_value_are_dropped(read):
+    engine = LabelEngine([w("Unvan", 300, 400, 150), w(":", 460, 400, 20)], (read, 0.9))
+    t = label_template("Şube Unvanı", "Unvan")
+    assert read_by_name(t, 1, blank, engine)["Ünvan"].value == "Örnek A.Ş."
+
+
+def test_colons_in_a_combined_value_are_dropped_from_each_part():
+    words = [w("Mersis", 300, 400, 120), w("Numarası/Ticaret", 430, 400, 300),
+             w("Sicil", 740, 400, 100), w("No:", 850, 400, 60)]
+    engine = LabelEngine(words, (": 012345678901234 : / 0345:", 0.9))
+    values = read_by_name(_combined_template(), 1, blank, engine)
+    assert values["Mersis No"].value == "012345678901234"
+    assert values["Ticaret Sicil No"].value == "0345"

@@ -376,3 +376,15 @@ def test_an_untrusted_reading_of_the_next_firm_may_move_the_cut_one_page_earlier
     groups = groups_of(job_with(template, [A, A, {SICIL: "22222"}, B, B]), template)
     assert shape(groups) == [[0, 1], [2, 3, 4]]
     assert groups[1].marks["a/2"] == GroupMark("okunamadi", "", True)
+
+
+def test_an_old_name_read_under_another_name_variable_is_the_same_firm():
+    """A page with both Eski and Yeni ünvan ties the two names; elsewhere the old name may
+    stand under the plain ünvan label (another variable) and is still that firm."""
+    def v(variable, text, name=True):
+        return RoleValue(variable, name, text, 0.9, False)
+    both = PageKeys("p0", (v("sicil", "1111", name=False), v("yeni", "ALFA GIDA TEKSTİL AŞ"),
+                           v("eski", "ALFA LTD")))
+    old_only = PageKeys("p1", (v("yeni", "ALFA LTD"),))
+    links = link_firms([both, old_only], 1, (), 0.7)
+    assert links.firm_of("p1") == links.firm_of("p0") == 1

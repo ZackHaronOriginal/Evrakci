@@ -72,6 +72,13 @@ class FirmLinks:
         return self.firms.get(page_id)
 
 
+_NAMES = "\0names"  # the node space every firm-name variable shares
+
+
+def _space(value: RoleValue) -> str:
+    return _NAMES if value.name else value.variable
+
+
 class _Links:
     def __init__(self, tolerance: int) -> None:
         self.tolerance = tolerance
@@ -87,10 +94,11 @@ class _Links:
             node = self.parent[node]
         return node
 
-    def lookup(self, variable: str, ck: str) -> int | None:
-        """The node of `variable` this comparison key is: the same text, else the first one
-        made within the tolerance."""
-        nodes = self.by_variable.get(variable, [])
+    def lookup(self, value: RoleValue, ck: str) -> int | None:
+        """The node this comparison key is among the value's variable (all firm names count as
+        one: the same name under "Ünvan" and "Eski ünvan" is one firm): the same text, else the
+        first one made within the tolerance."""
+        nodes = self.by_variable.get(_space(value), [])
         for known, node in nodes:
             if known == ck:
                 return node
@@ -100,13 +108,13 @@ class _Links:
         return None
 
     def node(self, value: RoleValue, ck: str) -> int:
-        found = self.lookup(value.variable, ck)
+        found = self.lookup(value, ck)
         if found is not None:
             return found
         node = len(self.parent)
         self.parent.append(node)
         self.texts.append(value.text)
-        self.by_variable.setdefault(value.variable, []).append((ck, node))
+        self.by_variable.setdefault(_space(value), []).append((ck, node))
         self.keys[node] = {} if value.name else {value.variable: node}
         self.pages[node] = 0
         return node
@@ -171,7 +179,7 @@ def link_firms(pages: Sequence[PageKeys], tolerance: int,
             info.anchor = max(links.find(node) for node in nodes)
             info.strong = True
             for value, ck in names:
-                found = links.lookup(value.variable, ck)
+                found = links.lookup(value, ck)
                 if found is None:
                     links.merge(info.anchor, links.node(value, ck))
                 elif links.find(found) != links.find(info.anchor):
@@ -180,7 +188,7 @@ def link_firms(pages: Sequence[PageKeys], tolerance: int,
                     elif why := links.merge(info.anchor, found):
                         refused.append(why)
         elif names:
-            found = [links.lookup(value.variable, ck) for value, ck in names]
+            found = [links.lookup(value, ck) for value, ck in names]
             groups = {links.find(node) for node in found if node is not None}
             if len(groups) <= 1:
                 anchor = next(iter(groups), None)
@@ -205,7 +213,7 @@ def link_firms(pages: Sequence[PageKeys], tolerance: int,
             continue
         for want_name in (False, True):
             groups = {links.find(node) for value, ck in values if value.name == want_name
-                      if (node := links.lookup(value.variable, ck)) is not None}
+                      if (node := links.lookup(value, ck)) is not None}
             if len(groups) == 1:
                 info.anchor = groups.pop()
                 info.looked_up = True

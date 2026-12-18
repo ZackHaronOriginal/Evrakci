@@ -20,6 +20,7 @@ _MIN_CORRECTION = 0.2
 OCR_LINE_PX = 32
 OCR_MAX_SCALE = 4.0
 OCR_BORDER = 20
+GREY_PAPER = 245  # a box whose brightest tenth is darker than this lies on a grey background
 _ROW_INK_SHARE = 0.01  # a row with ink in at least this share of the width is text
 _MIN_LINE_PX = 3  # shorter ink runs are rules and specks
 _PIECE_SHARE = 3  # a run under a third of the tallest is a piece of a line
@@ -102,14 +103,40 @@ def line_height(image: Image.Image) -> int | None:
 
 
 def fit_for_ocr(image: Image.Image) -> Image.Image:
-    """Scale small lines up to OCR_LINE_PX (bicubic, capped) and add a white border."""
+    """Scale small lines up to OCR_LINE_PX (bicubic, capped), make a grey background white
+    and add a white border."""
     image = image.convert("L")
     tall = line_height(image)
     if tall is not None and tall < OCR_LINE_PX:
         scale = min(OCR_MAX_SCALE, OCR_LINE_PX / tall)
         size = (max(1, round(image.width * scale)), max(1, round(image.height * scale)))
         image = image.resize(size, Image.Resampling.BICUBIC)
-    return ImageOps.expand(image, border=OCR_BORDER, fill=255)
+    return ImageOps.expand(whiten(image), border=OCR_BORDER, fill=255)
+
+
+def whiten(image: Image.Image) -> Image.Image:
+    """A box on a grey background (a printed screen, a shaded form) in black and white.
+    The cut lies halfway between its ink (the darkest 5 %) and its background (the brightest
+    tenth): with no white paper in the box, Tesseract's own threshold reads nothing. A box on
+    white paper (brightest tenth at GREY_PAPER or above) is returned unchanged. Otsu's
+    threshold lost words on dithered screens, so it is not used here."""
+    histogram = image.histogram()
+    total = sum(histogram)
+    background = _level(histogram, total * 0.9) if total else 255
+    if background >= GREY_PAPER:
+        return image
+    cut = (_level(histogram, total * 0.05) + background) // 2
+    return image.point(lambda v: 255 if v > cut else 0)
+
+
+def _level(histogram: list[int], count: float) -> int:
+    """The grey level at or below which `count` pixels lie."""
+    seen = 0
+    for level, n in enumerate(histogram):
+        seen += n
+        if seen >= count:
+            return level
+    return 255
 
 
 def prepare_region(image: Image.Image) -> Image.Image:

@@ -400,3 +400,15 @@ def test_a_page_the_layout_pass_finds_almost_empty_is_read_as_sparse_text():
     calls.clear()
     Full().read_page(Image.new("L", (100, 100), 255))
     assert calls == [3]  # a page read well is read once
+
+
+@needs_tesseract
+def test_a_value_on_a_grey_printed_screen_is_read():
+    import random
+
+    line = render_line("ÖRNEK GIDA SANAYİ", 40)
+    rng = random.Random(1)
+    grey = Image.new("L", line.size)
+    grey.putdata([rng.randint(196, 240) for _ in range(line.width * line.height)])
+    on_grey = Image.composite(line, grey, line.point(lambda v: 255 if v < 128 else 0))
+    assert TesseractEngine().read_region(on_grey).text == "ÖRNEK GIDA SANAYİ"

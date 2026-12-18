@@ -85,3 +85,25 @@ def test_line_height_ignores_empty_width_and_split_off_accents():
     wide = Image.new("L", (1831, line.height), 255)
     wide.paste(line, (60, 0))
     assert line_height(wide) == line_height(line) >= 45
+
+
+def test_a_box_on_white_paper_is_not_whitened():
+    from evrakci.pipeline.ocr.preprocess import whiten
+
+    img = Image.new("L", (200, 40), 255)
+    img.paste(0, (10, 10, 60, 30))
+    assert whiten(img) is img
+
+
+def test_a_box_on_a_grey_screen_becomes_black_on_white():
+    import random
+
+    from evrakci.pipeline.ocr.preprocess import whiten
+
+    rng = random.Random(0)
+    img = Image.new("L", (200, 40))
+    img.putdata([rng.randint(196, 240) for _ in range(200 * 40)])  # dithered grey
+    img.paste(15, (10, 10, 60, 30))  # ink
+    out = whiten(img)
+    assert out.getpixel((30, 20)) == 0 and out.getpixel((150, 5)) == 255
+    assert set(out.getdata()) == {0, 255}

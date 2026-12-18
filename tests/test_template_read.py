@@ -490,3 +490,31 @@ def test_real_tesseract_finds_a_small_condensed_label():
     values = read_document(t, 1, lambda _i: page, engine, on_label=found.append)
     assert found and 110 <= found[0].label[0] <= 140 and 890 <= found[0].label[1] <= 920
     assert values[t.variables[0].key].readings[0].problem != "Etiket bulunamadı: Firma Unvanı:"
+
+
+@needs_tesseract
+@pytest.mark.parametrize("clip", [0.1, 0.2])
+def test_a_tight_box_that_clips_its_letters_still_reads_the_value(clip):
+    """Drawn closely around a value, a box often cuts the tops, bottoms and ends of its
+    letters; the read takes a little room around it (owner report, 2026-12-18)."""
+    from PIL import ImageFont
+
+    from evrakci.pipeline.ocr.synthetic import find_font
+    from evrakci.pipeline.ocr.tesseract import TesseractEngine
+    from evrakci.pipeline.templates.model import Section, Template
+
+    font = ImageFont.truetype(str(find_font()), 42)
+    page = Image.new("L", A4, 255)
+    draw = ImageDraw.Draw(page)
+    lines = ["Şirketin merkezi ve şubeleri", "GEBZE VERGİ DAİRESİ", "Kayıt tarihi ve sayısı"]
+    for i, text in enumerate(lines):
+        draw.text((300, 900 + 52 * i), text, fill=0, font=font)
+    x0, y0, x1, y1 = draw.textbbox((300, 952), lines[1], font=font)
+    cut = clip * (y1 - y0)
+    to_mm = 25.4 / 300
+    box = tuple(v * to_mm for v in (x0 + cut, y0 + cut, x1 - cut, y1 - cut))
+    t = Template(id="t", name="T")
+    t.add_variable("Daire")
+    t.add_section("Daire", Section(1, box))
+    value = read_document(t, 1, lambda _i: page, TesseractEngine())[t.variables[0].key]
+    assert value.value == "GEBZE VERGİ DAİRESİ" and not value.flagged

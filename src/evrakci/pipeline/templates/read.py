@@ -14,6 +14,7 @@ from PIL import Image
 
 from evrakci.pipeline.ocr.engine import OcrEngine, Word
 from evrakci.pipeline.ocr.metrics import normalize
+from evrakci.pipeline.ocr.preprocess import line_height
 from evrakci.pipeline.render import DPI, mm_box_to_pixels
 from evrakci.pipeline.templates.label_lists import resolved_labels
 from evrakci.pipeline.templates.locate import (
@@ -61,6 +62,25 @@ class LabelFinding:
     text: str  # the words matched
     region: Box | None  # the area the value was read from, in pixels (None: nothing to read)
     label: Box | None = None  # where the label was found, in pixels
+
+
+# A box drawn closely around a value often cuts the tops, bottoms and ends of its letters.
+# The read takes this much of a text line's height around it; the slivers of neighbouring
+# lines this brings in are left out by the engine (drop_cut_fragments). Sideways it stays
+# under the gap between words, so the next word does not come in.
+ROOM_Y = 0.35
+ROOM_X = 0.15
+
+
+def with_room(page: Image.Image, box: Box) -> Box:
+    """`box` grown by a little of its text's line height, within the page; a box without
+    text is left as it is."""
+    tall = line_height(page.crop(box))
+    if tall is None:
+        return box
+    dx, dy = round(ROOM_X * tall), round(ROOM_Y * tall)
+    return (max(0, box[0] - dx), max(0, box[1] - dy),
+            min(page.width, box[2] + dx), min(page.height, box[3] + dy))
 
 
 BandLines = Callable[[Box], Iterator[list[Line]]]  # the small-text lines of a search area
@@ -203,7 +223,7 @@ def read_document(
                 if box is None:
                     readings.append(SectionReading(number, "", 0.0, OUTSIDE))
                     continue
-                result = engine.read_region(page.crop(box))
+                result = engine.read_region(page.crop(with_room(page, box)))
                 text, confidence, problem = normalize(result.text), result.confidence, None
             confident = bool(text) and confidence >= template.min_confidence
             # the shape judges the stored (cleaned) value, as grouping and export do

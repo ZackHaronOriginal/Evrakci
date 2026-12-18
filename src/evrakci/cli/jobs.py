@@ -955,6 +955,9 @@ def add_split_options(p: argparse.ArgumentParser) -> None:
     """Hızlı bölme (spec 2026-12-18-fast-split-design.md): read only the pages needed."""
     p.add_argument("--hizli", action="store_true",
                    help="hızlı bölme: her sayfayı değil, kesimleri bulmaya yetenleri okur")
+    p.add_argument("--adim-adim", action="store_true",
+                   help="aralık kuralına güvenme: ikiye bölmek yerine adım adım ara "
+                        "(--atlama ile)")
     p.add_argument("--atlama", type=_count, default=DEFAULT_MAX_SPAN, metavar="N",
                    help="okunmadan geçilecek en çok sayfa (varsayılan "
                         f"{DEFAULT_MAX_SPAN}; daha uzun araya giren belge hep bulunur; 0: hepsi)")
@@ -968,7 +971,8 @@ def add_split_options(p: argparse.ArgumentParser) -> None:
 
 
 def split_options(args: argparse.Namespace) -> SplitOptions:
-    return SplitOptions(fast=args.hizli, max_span=args.atlama, lookahead=args.ileri_bak,
+    return SplitOptions(fast=args.hizli, bisect=not args.adim_adim, max_span=args.atlama,
+                        lookahead=args.ileri_bak,
                         hints=not args.ipucusuz, predict=not args.tahminsiz)
 
 

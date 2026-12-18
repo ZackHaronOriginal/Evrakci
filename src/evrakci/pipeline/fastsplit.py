@@ -1,5 +1,9 @@
 """Fast split ("Hızlı bölme"): find where the run key changes without reading every page.
 
+The default is `bisect_runs`: binary segmentation over the whole range, trusting the range
+rule (a firm's pages are one unbroken run), with the probes of a round read in parallel. The
+gallop below (`split_runs`) is kept for when the range rule is not trusted (`bisect` off).
+
 In the chosen page order a document is one unbroken run of pages with the same key, so the
 cuts can be searched for instead of read past. From the first page of a run the search
 gallops (reads 1, 2, 4, 8 ... pages ahead, Bentley and Yao's unbounded search) while the key
@@ -31,10 +35,12 @@ from __future__ import annotations
 from collections.abc import Callable, Hashable, Sequence
 from dataclasses import dataclass
 
-__all__ = ["DEFAULT_LOOKAHEAD", "DEFAULT_MAX_SPAN", "SplitOptions", "SplitResult", "split_runs"]
+__all__ = ["DEFAULT_LOOKAHEAD", "DEFAULT_MAX_SPAN", "SplitOptions", "SplitResult", "bisect_runs",
+           "split_runs"]
 
 DEFAULT_MAX_SPAN = 5  # pages left unread in a row at most; a longer hidden document is found
 DEFAULT_LOOKAHEAD = 3  # pages read after a key-less probe, looking for a key
+DEFAULT_WORKERS = 3  # each is one Tesseract process: a few hundred MB on a scanned page
 HINT_SHARE = 0.25  # hints on more than this share of the pages are ignored
 
 
@@ -42,17 +48,23 @@ HINT_SHARE = 0.25  # hints on more than this share of the pages are ignored
 class SplitOptions:
     """The fast split's settings (Değere göre böl, `evrakci is grupla --hizli`)."""
 
-    fast: bool = False  # off: every page is read, as before
+    fast: bool = True  # off: every page is read
+    # on: binary segmentation over the whole range (`bisect_runs`), trusting the range rule;
+    # off: the gallop with `max_span`, `hints` and `predict` (`split_runs`)
+    bisect: bool = True
     max_span: int = DEFAULT_MAX_SPAN  # pages left unread in a row at most (0: read all)
     lookahead: int = DEFAULT_LOOKAHEAD  # after a key-less probe, read up to this many more
     hints: bool = True  # probe likely boundaries (a new file starts) first
     predict: bool = True  # first probe where the run would end if as long as the last one
+    workers: int = DEFAULT_WORKERS  # probe pages of one bisect round read at once
 
     def __post_init__(self) -> None:
         if self.max_span < 0:
             raise ValueError("max_span must not be negative")
         if self.lookahead < 0:
             raise ValueError("lookahead must not be negative")
+        if self.workers < 1:
+            raise ValueError("workers must be at least 1")
 
 
 @dataclass(frozen=True)
@@ -163,3 +175,107 @@ def split_runs(
         start, i = i, pin(low, high, key)
         length = i - start
     return SplitResult(frozenset(known), tuple(cuts))
+
+
+def bisect_runs(
+    count: int,
+    keys_at: Callable[[list[int]], list[Key]],
+    same: Callable[[Hashable, Hashable], bool] | None = None,
+    lookahead: int = DEFAULT_LOOKAHEAD,
+) -> SplitResult:
+    """Binary segmentation of pages 0 .. count-1, trusting the range rule (a firm's pages are
+    one unbroken run in the chosen order). The first and last page with a key are read; when
+    they are one firm, every page between is that firm and none is read. Otherwise the middle
+    is read and both halves are searched the same way, until each cut lies between two
+    neighbouring read pages. D runs cost about 2 + (D - 1) log2(N / D) reads.
+
+    A probe page without a usable key is replaced by its nearest neighbours inside the range,
+    up to `lookahead` of them; when none has a key, every page of the range is read (the
+    grouping places them). Only a firm hidden wholly inside a range whose ends are one firm
+    (X, Y, X) is missed: the range rule says that does not happen.
+
+    `keys_at` reads a batch of pages, each at most once, and gives their keys (None: no
+    usable key); the probes of one round are independent, so it may read them in parallel.
+    """
+    same = same or (lambda a, b: a == b)
+    known: dict[int, Key] = {}
+    cuts: list[int] = []
+
+    def read(pages: list[int]) -> None:
+        todo = sorted({i for i in pages if i not in known})
+        if todo:
+            known.update(zip(todo, keys_at(todo), strict=True))
+
+    def first_keyed(order: Sequence[int]) -> int | None:
+        """The first page of `order` with a key, reading in small batches."""
+        for start in range(0, len(order), max(1, lookahead)):
+            batch = list(order[start:start + max(1, lookahead)])
+            read(batch)
+            for i in batch:
+                if known[i] is not None:
+                    return i
+        return None
+
+    if count == 0:
+        return SplitResult(frozenset(), ())
+    read([0, count - 1])
+    low = 0 if known[0] is not None else first_keyed(range(1, count))
+    if low is None:
+        return SplitResult(frozenset(known), ())
+    high = count - 1 if known[count - 1] is not None else first_keyed(
+        range(count - 2, low, -1)) or low
+
+    def nearest(a: int, b: int) -> list[int]:
+        """Pages strictly between a and b, nearest the middle first."""
+        middle = (a + b) // 2
+        out = [middle]
+        for step in range(1, b - a):
+            out += [i for i in (middle + step, middle - step) if a < i < b]
+        return out
+
+    # open ranges (a, b): both read with a key, of different firms; tries: candidates left
+    open_ranges = [(low, high)] if not same(known[low], known[high]) else []
+    while open_ranges:
+        probes: dict[tuple[int, int], list[int]] = {}
+        for a, b in open_ranges:
+            if b - a > 1:
+                probes[(a, b)] = nearest(a, b)
+        # a round: the nearest-the-middle candidate of every range; key-less ones move on to
+        # the next candidate in the next round, up to `lookahead` more, then read the range
+        found: dict[tuple[int, int], int | None] = {}
+        tries = 0
+        pending = dict(probes)
+        while pending:
+            read([cands[tries] for cands in pending.values() if tries < len(cands)])
+            for rng, cands in list(pending.items()):
+                if tries >= len(cands):
+                    found[rng] = None
+                    del pending[rng]
+                elif known[cands[tries]] is not None:
+                    found[rng] = cands[tries]
+                    del pending[rng]
+                elif tries >= lookahead:
+                    read(cands)  # no key near the middle: read the whole range
+                    found[rng] = None
+                    del pending[rng]
+            tries += 1
+        next_ranges = []
+        for a, b in open_ranges:
+            if b - a == 1:
+                cuts.append(b)
+                continue
+            m = found.get((a, b))
+            if m is None:  # every page between was read: cut where the keys change
+                last = a
+                for i in range(a + 1, b + 1):
+                    if known.get(i) is not None:
+                        if not same(known[i], known[last]):
+                            cuts.append(i)
+                        last = i
+                continue
+            if not same(known[a], known[m]):
+                next_ranges.append((a, m))
+            if not same(known[m], known[b]):
+                next_ranges.append((m, b))
+        open_ranges = next_ranges
+    return SplitResult(frozenset(known), tuple(sorted(cuts)))

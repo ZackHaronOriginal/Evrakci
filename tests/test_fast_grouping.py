@@ -1,4 +1,5 @@
-"""Değere göre böl with the fast split: fewer pages read, the same documents."""
+"""Değere göre böl with the fast split: fewer pages read, the same documents. Most tests here
+are of the step-by-step search (`bisect` off); the bisect ones say so."""
 
 import pytest
 from fakes import job_from_kinds
@@ -66,7 +67,7 @@ def full_and_fast(keys, **options):
     expected = groups(job, t, ids)
     job2, ids2, page_image2 = batch(keys)
     fast = KeyEngine(keys)
-    result = read_runs(job2, t, ids2, page_image2, fast, SplitOptions(fast=True, **options))
+    result = read_runs(job2, t, ids2, page_image2, fast, SplitOptions(fast=True, **{"bisect": False, **options}))
     return expected, groups(job2, t, ids2, result.skipped), full.reads, fast.reads, result
 
 
@@ -110,7 +111,7 @@ def test_existing_document_starts_stay_hard_boundaries():
     keys = runs_of(("1111111111", 10), (None, 1), ("1111111111", 9))
     t = template()
     job, ids, page_image = batch(keys, kinds="p" * 10 + "q" + "p" * 9)
-    result = read_runs(job, t, ids, page_image, KeyEngine(keys), SplitOptions(fast=True))
+    result = read_runs(job, t, ids, page_image, KeyEngine(keys), SplitOptions(fast=True, bisect=False))
     got = propose_groups(job, t, ids, result.skipped)
     assert len(got) == 2 and got[1].start != "tekrar"
 
@@ -125,7 +126,7 @@ def test_a_stopped_fast_read_keeps_what_it_read():
         calls.append(1)
         return len(calls) > 3
 
-    result = read_runs(job, t, ids, page_image, KeyEngine(keys), SplitOptions(fast=True),
+    result = read_runs(job, t, ids, page_image, KeyEngine(keys), SplitOptions(fast=True, bisect=False),
                        should_stop=stop)
     assert result.read == 3 and not result.skipped
 
@@ -138,7 +139,7 @@ def test_skipped_pages_have_no_marks_and_no_votes_and_the_plan_applies():
         job.page_values[pid] = {t.variables[0].key: __import__(
             "evrakci.pipeline.templates.values", fromlist=["VariableValue"]).VariableValue(
             "9999999999", 0.99, 0, False)}
-    result = read_runs(job, t, ids, page_image, KeyEngine(keys), SplitOptions(fast=True))
+    result = read_runs(job, t, ids, page_image, KeyEngine(keys), SplitOptions(fast=True, bisect=False))
     assert result.skipped
     plan = build_plan(job, t, ids, {"a": "a.pdf"}, skipped=result.skipped)
     assert [len(g["pages"]) for g in plan["groups"]] == [20, 20]
@@ -183,8 +184,27 @@ def test_applying_a_fast_plan_drops_the_stale_values_of_skipped_pages():
     stale = VariableValue("9999999999", 0.99, 0, False)
     for pid in ids:
         job.page_values[pid] = {t.variables[0].key: stale}
-    result = read_runs(job, t, ids, page_image, KeyEngine(keys), SplitOptions(fast=True))
+    result = read_runs(job, t, ids, page_image, KeyEngine(keys), SplitOptions(fast=True, bisect=False))
     plan = build_plan(job, t, ids, {"a": "a.pdf"}, skipped=result.skipped)
     apply_plan(job, t, plan)
     assert result.skipped and not any(pid in job.page_values for pid in result.skipped)
     assert all(v[t.variables[0].key].value == "1111111111" for v in job.page_values.values())
+
+
+# -- bisect (the default): the range rule trusted ------------------------------------------------
+
+@pytest.mark.parametrize("keys", [
+    runs_of(("1111111111", 150), ("2222222222", 136)),
+    runs_of(("1111111111", 60), ("2222222222", 170), ("3333333333", 56)),
+    runs_of((None, 1), ("1111111111", 40), (None, 1), ("2222222222", 40)),
+])
+def test_bisect_gives_the_documents_of_a_full_read_with_few_reads(keys):
+    expected, got, full_reads, fast_reads, _result = full_and_fast(keys, bisect=True)
+    assert got == expected
+    assert fast_reads <= 25 < full_reads
+
+
+def test_bisect_reads_the_probes_of_a_round_in_parallel():
+    keys = runs_of(("1111111111", 30), ("2222222222", 30), ("3333333333", 30))
+    expected, got, _full, _fast, result = full_and_fast(keys, bisect=True, workers=3)
+    assert got == expected and result.read < 30

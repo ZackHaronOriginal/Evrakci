@@ -135,6 +135,12 @@ class GroupDialog(QDialog):
         self.fast_box = QWidget()
         form = QFormLayout(self.fast_box)
         form.setContentsMargins(theme.manager().size("s6"), 0, 0, 0)
+        self.bisect = QCheckBox("Aralık kuralına güven: ilk ve son sayfa aynı firmaysa aradakileri "
+                                "okuma, değilse ortadan ikiye bölerek ara")
+        self.bisect.setChecked(last.bisect)
+        self.bisect.setToolTip("Bir firmanın sayfaları sırada art arda gelir. Açıkken en az sayfa "
+                               "okunur; kapalıyken en çok aşağıdaki kadar sayfa okunmadan geçilir.")
+        form.addRow(self.bisect)
         self.max_span = QSpinBox()
         self.max_span.setRange(0, 500)
         self.max_span.setValue(last.max_span)
@@ -157,12 +163,20 @@ class GroupDialog(QDialog):
         self.predict.setChecked(last.predict)
         form.addRow(self.predict)
         col.addWidget(self.fast_box)
+        gallop = (self.max_span, self.hints, self.predict)  # only for the step-by-step search
+
+        def bisect_toggled(on: bool) -> None:
+            for widget in gallop:
+                widget.setEnabled(not on)
+        self.bisect.toggled.connect(bisect_toggled)
+        bisect_toggled(self.bisect.isChecked())
         self.fast.toggled.connect(self.fast_box.setVisible)
         self.fast_box.setVisible(last.fast)
 
     def options(self) -> SplitOptions:
-        return SplitOptions(self.fast.isChecked(), self.max_span.value(), self.lookahead.value(),
-                            self.hints.isChecked(), self.predict.isChecked())
+        return SplitOptions(self.fast.isChecked(), self.bisect.isChecked(), self.max_span.value(),
+                            self.lookahead.value(), self.hints.isChecked(),
+                            self.predict.isChecked(), _last_options.workers)
 
     # -- state ----------------------------------------------------------------------------------
     def template(self) -> Template | None:

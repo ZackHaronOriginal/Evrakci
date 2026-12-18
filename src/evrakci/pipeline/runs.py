@@ -7,7 +7,9 @@ given); `propose_groups` and `vote` work on `Job.page_values` alone.
 from __future__ import annotations
 
 import dataclasses
+import threading
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from statistics import mean
@@ -16,7 +18,7 @@ import pypdfium2 as pdfium
 from PIL import Image
 
 from evrakci.pipeline.cuts import Document, compute_documents, cut_kinds
-from evrakci.pipeline.fastsplit import SplitOptions, split_runs
+from evrakci.pipeline.fastsplit import SplitOptions, bisect_runs, split_runs
 from evrakci.pipeline.firms import PageKeys, RoleValue, link_firms, place
 from evrakci.pipeline.job import STAFF_REASONS, GroupMark, Job, parse_page_id
 from evrakci.pipeline.ocr.engine import EngineUnavailable, OcrEngine
@@ -149,6 +151,12 @@ def read_runs(
     probed: set[str] = set()
     same = _same_run(template)
     segments = _segments(job, page_ids)
+    lock = threading.Lock()  # pages are rendered one at a time (PDFium); OCR runs in parallel
+    workers = options.workers
+
+    def render(pid: str) -> Image.Image:
+        with lock:
+            return page_image(pid)
     try:
         for _start, pages in segments:
             def key_at(i: int, pages=pages):
@@ -156,15 +164,24 @@ def read_runs(
                 if should_stop is not None and should_stop():
                     raise _Stopped
                 pid = pages[i]
-                result = read_pages(job, template, [pid], page_image, engine, lists=lists)
-                read += result.read
-                failed.update(result.failed)
-                probed.add(pid)
-                done += 1
-                if progress is not None:
-                    progress(done, total)
-                return None if pid in result.failed else _run_key(job, template, pid)
+                result = read_pages(job, template, [pid], render, engine, lists=lists)
+                with lock:
+                    read += result.read
+                    failed.update(result.failed)
+                    probed.add(pid)
+                    done += 1
+                    if progress is not None:
+                        progress(done, total)
+                    return None if pid in result.failed else _run_key(job, template, pid)
 
+            if options.bisect:
+                def keys_at(indices: list[int], key_at=key_at) -> list:
+                    if len(indices) == 1 or workers < 2:
+                        return [key_at(i) for i in indices]
+                    with ThreadPoolExecutor(min(workers, len(indices))) as pool:
+                        return list(pool.map(key_at, indices))
+                bisect_runs(len(pages), keys_at, same, options.lookahead)
+                continue
             # a new scanned file is a likely place for a cut (a hint: it never makes one)
             files = [parse_page_id(pid)[0] for pid in pages]
             hints = [1.0 if i and files[i] != files[i - 1] else 0.0 for i in range(len(pages))]

@@ -128,3 +128,25 @@ cannot be split with fewer reads than pages: every page is its own run.
 - Firm names vote over fewer pages: a name-only page next to a cut can, rarely, be placed
   differently than a full read would place it.
 - Ordering by the PDF's own date opens every file; Yükle does it in a worker.
+
+## 6. Owner decision: binary segmentation by default (2026-12-18)
+
+The owner chose to trust the range rule fully: a firm's pages are one unbroken run in the
+chosen order, so pages between two pages of the same firm belong to it. The default fast
+split is now `bisect_runs` (binary segmentation, recursive binary search for change points):
+
+- Read the first and last page with a key. Same firm: the whole range is that firm, nothing
+  inside is read. Different: read the middle and search both halves the same way, until
+  each cut lies between two neighbouring read pages. No `max_span`.
+- The probes of one round (one per open range) are independent and read in parallel
+  (`SplitOptions.workers`, default 3; pages are rendered one at a time).
+- A probe with no usable key is replaced by its nearest neighbours in the range, up to
+  `lookahead`; with none, the whole range is read and the grouping places its pages.
+- Pages are compared by the group key only (Sicil No); names are linked afterwards by the
+  grouping, where every firm-name variable shares one node space, so an eski/yeni ünvan
+  change never cuts by itself.
+
+Reads on 286 pages (generated, `tests/test_fastsplit_bisect.py`): 1 firm 2, 2 firms ≤ 11,
+3 firms ≤ 19, 20 firms ≤ 100, against 286 for a full read. The accepted risk: a firm hidden
+wholly inside a range whose ends are one firm (X, Y, X) is not read. The step-by-step search
+(section 3) stays available: "Aralık kuralına güven" off in the dialog, `--adim-adim` in the CLI.

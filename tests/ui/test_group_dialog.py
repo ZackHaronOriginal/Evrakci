@@ -289,6 +289,18 @@ def test_a_page_that_cannot_be_read_is_counted_and_the_rest_is_grouped(qtbot, mo
     assert len(ctl.job.page_value_sources) == 5
 
 
+@pytest.fixture(autouse=True)
+def full_read_by_default():
+    """The dialog tests read every page (their fake engine answers in call order); the fast
+    split's own tests turn it on."""
+    from evrakci.ui import kontrol_group
+
+    saved = kontrol_group._last_options
+    kontrol_group._last_options = kontrol_group.SplitOptions(fast=False)
+    yield
+    kontrol_group._last_options = saved
+
+
 @pytest.fixture
 def keep_fast_options():
     from evrakci.ui import kontrol_group
@@ -320,6 +332,7 @@ def test_hizli_bolme_reads_fewer_pages_and_gives_the_same_documents(qtbot, monke
 
     def fast_then_apply(dialog):
         dialog.fast.setChecked(True)
+        dialog.bisect.setChecked(False)  # the step-by-step search, which max_span bounds
         dialog.max_span.setValue(1)
         dialog.read.click()
         qtbot.waitUntil(lambda: not dialog.running(), timeout=20000)
@@ -348,7 +361,7 @@ def test_hizli_bolme_reads_fewer_pages_and_gives_the_same_documents(qtbot, monke
     assert again.fast.isChecked() and again.max_span.value() == 1  # remembered
 
 
-def test_hizli_bolme_is_off_by_default(qtbot, setup, keep_fast_options):
+def test_hizli_bolme_with_the_range_rule_is_on_by_default(qtbot, setup, keep_fast_options):
     from evrakci.ui import kontrol_group
 
     kontrol_group._last_options = kontrol_group.SplitOptions()
@@ -356,5 +369,6 @@ def test_hizli_bolme_is_off_by_default(qtbot, setup, keep_fast_options):
     dialog = GroupDialog(ctl, {template.id: template}, ctl.job.ordered_page_ids(), template.id,
                          lambda: FakeEngine([]), screen)
     qtbot.addWidget(dialog)
-    assert not dialog.fast.isChecked() and not dialog.fast_box.isVisibleTo(dialog)
+    assert dialog.fast.isChecked() and dialog.bisect.isChecked()
+    assert not dialog.max_span.isEnabled()  # a setting of the step-by-step search only
     assert dialog.options() == kontrol_group.SplitOptions()

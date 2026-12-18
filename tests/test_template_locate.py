@@ -311,7 +311,7 @@ def test_an_underline_or_a_streak_does_not_bridge_the_gap_to_the_next_column():
     m = match_at((300, 400, 600, 440))
     d.rectangle((300, 441, 640, 443), fill=0)  # the label's underline, out to the colon
     d.rectangle((650, 410, 900, 430), fill=0)  # the value
-    d.rectangle((1050, 300, 1053, 900), fill=0)  # a scanner streak in the gap
-    d.rectangle((1200, 410, 1400, 430), fill=0)  # a second column, far right
+    d.rectangle((960, 300, 963, 900), fill=0)  # a scanner streak in the 11 mm gap
+    d.rectangle((1030, 410, 1400, 430), fill=0)  # a second column
     region = value_region(m, anchor((1.0, -1.0, 100.0, 6.0)), img.size, DPI, img)
-    assert region[2] < 1050
+    assert region[2] < 960

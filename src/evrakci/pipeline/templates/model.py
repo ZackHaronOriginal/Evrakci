@@ -235,6 +235,9 @@ class Variable:
     shapes: list[str] = field(default_factory=list)  # masks the value must match (empty: none)
     strip_suffixes: bool = False  # remove the template's listed suffixes from the stored value
     firm_name: bool = False  # "Firma adı": names a firm; places and links pages by name
+    # grouping compares only this many first letters and digits of the value (0: all of it);
+    # a Mersis No names the firm in its first 11 digits, its branch in the rest
+    compare_chars: int = 0
 
 
 _BOTH_ROLES = "Bir değişken hem gruplama anahtarı hem firma adı olamaz."
@@ -387,6 +390,11 @@ class Template:
             raise TemplateError(_BOTH_ROLES)
         variable.firm_name = bool(on)
 
+    def set_compare_chars(self, name: str, count: int) -> None:
+        if not isinstance(count, int) or isinstance(count, bool) or not 0 <= count <= 999:
+            raise TemplateError("Karşılaştırılacak karakter sayısı 0 ile 999 arasında olmalı.")
+        self.variable(name).compare_chars = count
+
     def firm_names(self) -> list[Variable]:
         return [v for v in self.variables if v.firm_name]
 
@@ -498,6 +506,7 @@ def template_to_dict(template: Template) -> dict:
                 "required": v.required,
                 **({"group_key": True} if v.group_key else {}),
                 **({"firm_name": True} if v.firm_name else {}),
+                **({"compare_chars": v.compare_chars} if v.compare_chars else {}),
                 **({"shapes": list(v.shapes)} if v.shapes else {}),
                 **({"strip_suffixes": True} if v.strip_suffixes else {}),
                 "sections": [_section_to_dict(s) for s in v.sections],
@@ -563,6 +572,7 @@ def template_from_dict(data: dict) -> Template:
             if firm_name and group_key:
                 raise TemplateError(_BOTH_ROLES)
             variable.firm_name = firm_name
+            template.set_compare_chars(variable.name, item.get("compare_chars", 0))
             strip = item.get("strip_suffixes", False)
             if not isinstance(strip, bool):
                 raise TemplateError(

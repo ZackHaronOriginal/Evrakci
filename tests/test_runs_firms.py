@@ -159,6 +159,28 @@ def test_an_unsure_value_links_through_a_page_that_agrees():
     assert links.strong == {"p0"}  # unsure values never make a firm of their own
 
 
+def test_only_the_first_characters_are_compared_when_the_variable_says_so():
+    head, branch = "0123456789000017", "0123456789000026"  # one firm: last digits differ
+    other = "0987654321000017"
+
+    def firms(chars):
+        pages = [PageKeys(f"p{i}", (RoleValue("m", False, text, 0.9, False, chars=chars),))
+                 for i, text in enumerate([head, branch, other])]
+        links = link_firms(pages, 1, [], 0.7)
+        return [links.firm_of(p.page_id) for p in pages]
+
+    assert firms(0) == [1, 2, 3]
+    assert firms(11) == [1, 1, 2]
+
+
+def test_group_by_the_first_characters_of_a_key():
+    template = make_template(shapes=())
+    template.set_compare_chars(SICIL, 3)
+    groups = groups_of(job_with(template, [{SICIL: "1110"}, {SICIL: "1119"},
+                                           {SICIL: "2220"}]), template)
+    assert shape(groups) == [[0, 1], [2]]
+
+
 def test_a_group_never_holds_two_values_of_one_key():
     template = make_template()
     job = job_with(template, [{SICIL: "1111", VKN: "555"}, {SICIL: "1111", VKN: "555"},

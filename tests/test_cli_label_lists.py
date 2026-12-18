@@ -241,3 +241,17 @@ def test_test_command_reports_where_the_label_was_found(tmp_path, capsys, monkey
     assert 'Etiket: Ünvan, 1. bölüm: sayfa 1, "Ünvanı" bulundu; okunan alan' in out
     assert "mm" in out and 'Ünvan: "ÖRNEK LTD"' in out
     assert "Etiket: Adres, 1. bölüm: Etiket bulunamadı: Adresi" in out
+
+
+def test_compare_only_the_first_characters(tmp_path, capsys):
+    run = runner(tmp_path)
+    tid = make(run, capsys)
+    assert run("karsilastir", tid, "Sicil No", "11") == 0
+    assert "ilk 11" in capsys.readouterr().out
+    assert shown(run, capsys, tid)["variables"][1]["compare_chars"] == 11
+    assert run("goster", tid) == 0
+    assert "ilk 11 karakter karşılaştırılır" in capsys.readouterr().out
+    assert run("karsilastir", tid, "Sicil No", "1000") == 2
+    assert "0 ile 999" in capsys.readouterr().err
+    assert run("karsilastir", tid, "Sicil No", "0") == 0
+    assert "tümü" in capsys.readouterr().out

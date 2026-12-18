@@ -346,6 +346,17 @@ def test_a_rule_is_built_from_kind_and_length(screen):
     assert screen.template.variable("Firma").shapes[-1] == "##.##.####"
 
 
+def test_compare_only_the_first_characters_in_one_step(screen):
+    card = screen.side.shapes
+    steps = _steps(screen)
+    card.compare.setValue(11)
+    card.compare.editingFinished.emit()
+    assert screen.template.variable("Firma").compare_chars == 11 and _steps(screen) == steps + 1
+    assert _saved(screen).variable("Firma").compare_chars == 11
+    screen.undo_stack.undo()
+    assert screen.template.variable("Firma").compare_chars == 0 and card.compare.value() == 0
+
+
 def test_a_bad_shape_is_said_in_the_card_and_what_was_typed_stays(screen):
     card = screen.side.shapes
     card.entry.setText("   ")

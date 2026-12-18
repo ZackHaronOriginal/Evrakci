@@ -26,7 +26,7 @@ from evrakci.pipeline.fastsplit import (
     bisect_runs,
     split_runs,
 )
-from evrakci.pipeline.firms import PageKeys, RoleValue, link_firms, place
+from evrakci.pipeline.firms import PageKeys, RoleValue, link_firms, place, role_key
 from evrakci.pipeline.job import STAFF_REASONS, GroupMark, Job, parse_page_id
 from evrakci.pipeline.ocr.engine import EngineUnavailable, OcrEngine
 from evrakci.pipeline.templates.keys import compare_key, distance
@@ -118,7 +118,7 @@ def _run_key(job: Job, template: Template, pid: str) -> tuple[tuple[str, str], .
         (value.variable, ck) for value in _role_values(job, template, pid)
         if value.variable in keys and not value.flagged and value.fits
         and value.confidence >= template.min_confidence
-        and (ck := compare_key(value.text, template.equivalents))))
+        and (ck := role_key(value, template.equivalents))))
     return found or None
 
 
@@ -127,7 +127,7 @@ def _identity(job: Job, template: Template, pid: str) -> tuple | None:
     found = tuple(sorted(
         (value.variable, ck) for value in _role_values(job, template, pid)
         if not value.flagged and value.fits and value.confidence >= template.min_confidence
-        and (ck := compare_key(value.text, template.equivalents))))
+        and (ck := role_key(value, template.equivalents))))
     return found or None
 
 
@@ -320,7 +320,8 @@ def _role_values(job: Job, template: Template, pid: str) -> tuple[RoleValue, ...
                        for r in value.readings)
         if text:
             found.append(RoleValue(variable.key, variable.firm_name, text, value.confidence,
-                                   value.flagged or repeated, matches(text, variable.shapes)))
+                                   value.flagged or repeated, matches(text, variable.shapes),
+                                   variable.compare_chars))
     return tuple(found)
 
 

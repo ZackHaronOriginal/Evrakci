@@ -262,6 +262,7 @@ class SablonScreen(LabelOptions, LiveReads, Syncing, WeakExamples, TemplateFiles
         side.grouping.strip_suffixes_toggled.connect(self._strip_suffixes_toggled)
         side.shapes.shape_added.connect(self._shape_added)
         side.shapes.shape_removed.connect(self._shape_removed)
+        side.shapes.compare_changed.connect(self._compare_changed)
         side.label_mode_toggled.connect(self._label_mode_toggled)
         label = side.label
         label.labels_edited.connect(self._labels_edited)

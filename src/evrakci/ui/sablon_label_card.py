@@ -243,6 +243,7 @@ class ShapesDialog(QDialog):
 
     shape_added = Signal(str)
     shape_removed = Signal(int)
+    compare_changed = Signal(int)  # compare only this many first characters (0: all)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -289,6 +290,15 @@ class ShapesDialog(QDialog):
         rule.addWidget(self.most)
         rule.addWidget(self.build)
         card.addLayout(rule)
+        self.compare = QSpinBox()
+        self.compare.setRange(0, 999)
+        self.compare.setPrefix("Gruplarken ilk ")
+        self.compare.setSuffix(" karakteri karşılaştır")
+        self.compare.setSpecialValueText("Gruplarken değerin tümünü karşılaştır")
+        self.compare.setAccessibleName("Karşılaştırılacak ilk karakter sayısı")
+        self.compare.setToolTip("Mersis No'da ilk 11 rakam firmayı, kalanı şubeyi gösterir: "
+                                "11 yazılırsa şubeler aynı firma sayılır. 0: tümü.")
+        card.addWidget(self.compare)
         self.hint = QLabel(SHAPE_HINT)
         self.hint.setWordWrap(True)
         self.hint.setProperty("textRole", "secondary")
@@ -310,6 +320,8 @@ class ShapesDialog(QDialog):
 
         self.kind.currentIndexChanged.connect(self._kind_changed)
         self.build.clicked.connect(self._build)
+        self.compare.editingFinished.connect(
+            lambda: self.compare_changed.emit(self.compare.value()))
         self.add.clicked.connect(self._add)
         self.entry.returnPressed.connect(self._add)
         self.entry.textEdited.connect(lambda _t: self.set_error(""))
@@ -317,8 +329,11 @@ class ShapesDialog(QDialog):
         self.list.itemSelectionChanged.connect(
             lambda: self.remove.setEnabled(bool(self.list.selectedItems())))
 
-    def show_shapes(self, name: str, shapes: list[str]) -> None:
+    def show_shapes(self, name: str, shapes: list[str], compare: int = 0) -> None:
         """Show the variable's shapes without reporting an edit."""
+        self.compare.blockSignals(True)
+        self.compare.setValue(compare)
+        self.compare.blockSignals(False)
         self.title.setText(f"Biçimler: {name}" if name else "Biçimler")
         chosen = self.list.currentRow()
         self.list.clear()

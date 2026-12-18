@@ -114,7 +114,10 @@ def show(args, _jobs) -> int:
         print(f"- {variable.name}{mark}")
         roles = [text for on, text in ((variable.group_key, "gruplama anahtarı"),
                                        (variable.firm_name, "firma adı"),
-                                       (variable.strip_suffixes, "ekler kaldırılır")) if on]
+                                       (variable.strip_suffixes, "ekler kaldırılır"),
+                                       (variable.compare_chars,
+                                        f"ilk {variable.compare_chars} karakter karşılaştırılır"))
+                 if on]
         if roles:
             print("    " + ", ".join(roles))
         if variable.shapes:
@@ -427,6 +430,15 @@ def set_firm_name(args, _jobs) -> int:
     def change(t: Template) -> str:
         t.set_firm_name(args.ad, args.durum == "acik")
         return f"{args.ad}: firma adı {'açık' if args.durum == 'acik' else 'kapalı'}"
+
+    return _edit(args, change)
+
+
+def set_compare_chars(args, _jobs) -> int:
+    def change(t: Template) -> str:
+        t.set_compare_chars(args.ad, args.sayi)
+        return (f"{args.ad}: gruplarken ilk {args.sayi} karakter karşılaştırılır" if args.sayi
+                else f"{args.ad}: gruplarken değerin tümü karşılaştırılır")
 
     return _edit(args, change)
 
@@ -759,6 +771,15 @@ def add_commands(commands: argparse._SubParsersAction) -> None:
         tid,
         var,
         (("durum",), {"choices": ["acik", "kapali"]}),
+    )
+    command(
+        "karsilastir",
+        set_compare_chars,
+        "gruplarken değerin yalnızca ilk SAYI harf ve rakamını karşılaştırır (0: tümü); "
+        "Mersis No için 11: şubeler aynı firma sayılır",
+        tid,
+        var,
+        (("sayi",), {"type": int, "metavar": "SAYI"}),
     )
     command(
         "esdeger",

@@ -65,6 +65,7 @@ class InspectorState:
     group_key: bool = False  # the variable's "Gruplama anahtarı"
     firm_name: bool = False  # the variable's "Firma adı"
     shapes: tuple[str, ...] = ()  # the variable's "Biçimler"
+    compare_chars: int = 0  # grouping compares only this many first characters (0: all)
     label: LabelState | None = None  # box mode: read by its label ("Etikete göre bul")
 
 
@@ -635,7 +636,7 @@ class InspectorPanel(QWidget):
         self.shapes_button.setText(f"Biçimler ({count})…" if count else "Biçimler…")
         self.shapes_button.setToolTip("Değerin uyması gereken biçimler: " + ", ".join(state.shapes)
                                       if count else "Değerin uyması gereken biçimler")
-        self.shapes.show_shapes(state.name, list(state.shapes))
+        self.shapes.show_shapes(state.name, list(state.shapes), state.compare_chars)
         self.hint.setText(state.hint)
         self.hint.setVisible(bool(state.hint))
         for widget in (self.box_label, self.box_card, self.read_label, self.read_card):

@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from evrakci.pipeline.templates.keys import compare_key, distance
 
 __all__ = ["BRIDGE", "NEAR_MISS", "TWO_KEYS", "FirmLinks", "PageKeys", "Placement", "RoleValue",
-           "link_firms", "place"]
+           "link_firms", "place", "role_key"]
 
 TWO_KEYS = "Bu sayfada iki firmanın anahtarı var"
 BRIDGE = "Bu sayfa iki firmayı birleştiriyor"
@@ -34,6 +34,13 @@ class RoleValue:
     confidence: float
     flagged: bool
     fits: bool = True  # passes the variable's shapes (or it has none)
+    chars: int = 0  # compare only this many first characters (0: all)
+
+
+def role_key(value: RoleValue, equivalents: Sequence[tuple[str, str]]) -> str:
+    """The comparison key of a role value: its first `chars` letters and digits, if set."""
+    ck = compare_key(value.text, equivalents) if value.text else ""
+    return ck[:value.chars] if value.chars else ck
 
 
 @dataclass(frozen=True)
@@ -202,7 +209,7 @@ def link_firms(pages: Sequence[PageKeys], tolerance: int,
         keys: list[tuple[RoleValue, str]] = []
         names: list[tuple[RoleValue, str]] = []
         for value in page.values:
-            ck = compare_key(value.text, equivalents) if value.text else ""
+            ck = role_key(value, equivalents)
             if not ck:
                 continue
             if value.name:

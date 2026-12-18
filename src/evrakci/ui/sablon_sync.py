@@ -104,6 +104,7 @@ class Syncing:
                 variable.name, variable.required, read_title=read_title,
                 group_key=variable.group_key, firm_name=variable.firm_name,
                 shapes=tuple(variable.shapes),
+                compare_chars=variable.compare_chars,
                 shown=shown if self.values else None, busy=self._busy,
                 hint=("Sayfada Kutu çiz (B) ile bu değişkenin kutusunu çizin." if not count
                       else "Bir bölüm seçin ya da sayfada bir kutuya tıklayın."))
@@ -118,6 +119,7 @@ class Syncing:
                 variable.required, section.page, section.box_mm, sheet, read_title,
                 shown if self.values else None, self._busy, group_key=variable.group_key,
                 firm_name=variable.firm_name, shapes=tuple(variable.shapes),
+                compare_chars=variable.compare_chars,
                 label=self._label_state(section))
         self.side.show_state(state)
         self.side.grouping.show_values(

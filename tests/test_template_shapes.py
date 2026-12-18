@@ -130,3 +130,16 @@ def test_build_shape(kind, least, most, mask):
 
 def test_suggestion_works_with_ranges():
     assert shape_suggestion("47I1", ["#{3-4}"]) == "4711"
+
+
+def test_compare_chars_is_set_checked_and_saved():
+    t = Template(id="t", name="T")
+    t.add_variable("Mersis No")
+    assert t.variable("Mersis No").compare_chars == 0
+    t.set_compare_chars("Mersis No", 11)
+    assert template_from_dict(template_to_dict(t)).variable("Mersis No").compare_chars == 11
+    for bad in (-1, 1000):
+        with pytest.raises(TemplateError):
+            t.set_compare_chars("Mersis No", bad)
+    t.set_compare_chars("Mersis No", 0)
+    assert "compare_chars" not in template_to_dict(t)["variables"][0]

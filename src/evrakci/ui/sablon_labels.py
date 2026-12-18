@@ -133,6 +133,12 @@ class LabelOptions:
         else:
             self._shape_error()
 
+    def _compare_changed(self, count: int) -> None:
+        name = self.variable_name
+        if name and self.template is not None \
+                and self.template.variable(name).compare_chars != count:
+            self._edit("Karşılaştırma", lambda t: t.set_compare_chars(name, count))
+
     def _shape_removed(self, index: int) -> None:
         name = self.variable_name
         if name and not self._edit("Biçimi kaldır", lambda t: t.remove_shape(name, index)):

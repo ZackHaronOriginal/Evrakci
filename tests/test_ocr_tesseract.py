@@ -310,3 +310,42 @@ def _small_condensed(text: str, height: int) -> Image.Image:
 @pytest.mark.parametrize(("text", "height"), [("GEBZE VERGİ DAİRESİ", 14), ("İĞDE SOKAK 12", 14)])
 def test_reads_small_condensed_region(text, height):
     assert TesseractEngine().read_region(_small_condensed(text, height)).text == text
+
+
+def _boxed_between_neighbours(gap: int, cut: float) -> Image.Image:
+    """A value line boxed on a dense page: the box clips the lines above and below it."""
+    from PIL import ImageDraw, ImageFont
+
+    from evrakci.pipeline.ocr.synthetic import find_font
+
+    font = ImageFont.truetype(str(find_font()), 40)
+    page = Image.new("L", (900, 300), 255)
+    draw = ImageDraw.Draw(page)
+    draw.text((20, 40), "Ticaret Sicil Müdürlüğü yazısı", fill=0, font=font)
+    draw.text((20, 40 + gap), "GEBZE VERGİ DAİRESİ", fill=0, font=font)
+    draw.text((20, 40 + 2 * gap), "Kayıt tarihi ve sayısı belgede", fill=0, font=font)
+    top = 40 + gap - round(gap * cut)
+    bottom = 40 + 2 * gap + round(gap * (1 - cut)) - 4
+    return page.crop((10, top, 700, bottom)).filter(ImageFilter.GaussianBlur(0.5))
+
+
+@needs_tesseract
+@pytest.mark.parametrize(("gap", "cut"), [(44, 0.5), (46, 0.4), (48, 0.6)])
+def test_region_read_drops_neighbour_lines_clipped_by_the_box(gap, cut):
+    reading = TesseractEngine().read_region(_boxed_between_neighbours(gap, cut))
+    assert reading.text == "GEBZE VERGİ DAİRESİ"
+    assert reading.confidence >= 0.7  # not hidden as an uncertain value
+
+
+def test_cut_fragments_go_only_when_a_whole_word_is_left():
+    from evrakci.pipeline.ocr.engine import Word
+    from evrakci.pipeline.ocr.tesseract import drop_cut_fragments
+
+    size = (300, 100)
+    inside = Word("GEBZE", (60, 40, 140, 60), 0.9)
+    clipped = Word("yazı", (60, 0, 120, 12), 0.3)  # touches the top: a neighbour line
+    sure_below = Word("12", (60, 85, 80, 100), 0.95)  # at the bottom but read with confidence
+    tight_left = Word("No", (0, 40, 30, 60), 0.4)  # a tight box ends at the value: kept
+    words = [clipped, inside, sure_below, tight_left]
+    assert drop_cut_fragments(words, size) == [inside, sure_below, tight_left]
+    assert drop_cut_fragments([clipped], size) == [clipped]  # nothing whole: keep what there is

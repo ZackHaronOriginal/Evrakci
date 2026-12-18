@@ -19,7 +19,7 @@ from PIL import Image
 
 from evrakci.pipeline.ocr.engine import EngineUnavailable, Reading, Word, nfc, reading_from_words
 from evrakci.pipeline.ocr.models import app_dir, data_dir
-from evrakci.pipeline.ocr.preprocess import fit_for_ocr
+from evrakci.pipeline.ocr.preprocess import OCR_BORDER, fit_for_ocr
 
 
 @dataclass(frozen=True)
@@ -436,12 +436,37 @@ class TesseractEngine:
 
     def read_region(self, image: Image.Image) -> Reading:
         # Only text comes back, so scaling the crop needs no box mapping.
-        return reading_from_words(self._run(fit_for_ocr(image), psm=6))
+        fitted = fit_for_ocr(image)
+        words = self._run(fitted, psm=6)
+        return reading_from_words(drop_cut_fragments(words, fitted.size, OCR_BORDER))
 
     def read_block(self, image: Image.Image) -> list[Word]:
         """Words of a small image read as one block of text (as `read_region` reads it), with
         their boxes: used for a line the whole-page reading garbled."""
         return self._run(image, psm=6)
+
+
+CUT_CONFIDENCE = 0.7  # the default template minimum: a sliver under it would hide the value
+_EDGE_PX = 2
+
+
+def drop_cut_fragments(words: list[Word], size: tuple[int, int], inset: int = 0) -> list[Word]:
+    """Leave out the uncertain words that the top or bottom edge of the box cuts through.
+
+    On a dense page a box clips the lines above and below its value; Tesseract reads those
+    slivers as junk at low confidence, which pulls the value under the template's minimum
+    and hides it. Words at the left and right edges stay: a tight box ends there on purpose.
+    Slivers go only when a word clear of both edges is left. `inset` is where the box edge
+    lies inside the image (the white border added before reading)."""
+    near = inset + _EDGE_PX
+    bottom = size[1] - near
+
+    def at_edge(word: Word) -> bool:
+        return word.box[1] <= near or word.box[3] >= bottom
+
+    if all(at_edge(word) for word in words):
+        return words
+    return [w for w in words if not (at_edge(w) and w.confidence < CUT_CONFIDENCE)]
 
 
 def default_engine() -> TesseractEngine:

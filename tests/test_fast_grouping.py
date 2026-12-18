@@ -1,6 +1,8 @@
 """Değere göre böl with the fast split: fewer pages read, the same documents. Most tests here
 are of the step-by-step search (`bisect` off); the bisect ones say so."""
 
+import threading
+
 import pytest
 from fakes import job_from_kinds
 from PIL import Image
@@ -208,3 +210,88 @@ def test_bisect_reads_the_probes_of_a_round_in_parallel():
     keys = runs_of(("1111111111", 30), ("2222222222", 30), ("3333333333", 30))
     expected, got, _full, _fast, result = full_and_fast(keys, bisect=True, workers=3)
     assert got == expected and result.read < 30
+
+
+# -- bisect with mixed identifiers: any key or firm name can link two pages ----------------------
+
+FIELDS = {"Sicil": 20, "Mersis": 25, "Ünvan": 30, "Eski": 35}  # section heights (mm) tell them apart
+
+
+def mixed_template():
+    t = Template("t2", "Karışık")
+    for name, height in FIELDS.items():
+        t.add_variable(name)
+        t.add_section(name, Section(1, (0, 0, 50, height)))
+    t.set_group_key("Sicil", True)
+    t.set_group_key("Mersis", True)
+    t.set_firm_name("Ünvan", True)
+    t.set_firm_name("Eski", True)
+    return t
+
+
+class FieldEngine:
+    """Page i's values: `pages[i]` maps a field to its text; the region's height says which."""
+
+    name = "fake"
+
+    def __init__(self, pages):
+        self.pages = pages
+        self.reads = 0
+        self.lock = threading.Lock()
+        self.by_height = {round(h / 25.4 * 300): name for name, h in FIELDS.items()}
+
+    def available(self):
+        return None
+
+    def read_region(self, image):
+        with self.lock:
+            self.reads += 1
+        field = self.by_height[min(self.by_height, key=lambda h: abs(h - image.height))]
+        text = (self.pages[image.getpixel((0, 0))] or {}).get(field, "")
+        return Reading(text, 0.95 if text else 0.0)
+
+
+def mixed_full_and_fast(pages):
+    t = mixed_template()
+    job, ids, page_image = batch(pages)
+    read_pages(job, t, ids, page_image, FieldEngine(pages))
+    expected = groups(job, t, ids)
+    job2, ids2, page_image2 = batch(pages)
+    fast = FieldEngine(pages)
+    result = read_runs(job2, t, ids2, page_image2, fast, SplitOptions(fast=True))
+    return expected, groups(job2, t, ids2, result.skipped), fast.reads, result
+
+
+A_SICIL, A_MERSIS, B_SICIL, B_MERSIS = "1111111111", "0123456789012345", "2222222222", \
+    "0999999999999999"
+
+
+def test_bisect_first_page_only_mersis_last_page_only_sicil_is_one_firm():
+    pages = ([{"Mersis": A_MERSIS}] + [{}] * 20 + [{"Sicil": A_SICIL, "Mersis": A_MERSIS}]
+             + [{}] * 20 + [{"Sicil": A_SICIL}])
+    expected, got, _reads, result = mixed_full_and_fast(pages)
+    assert got == expected and len(got) == 1  # unknown at first, linked by the middle page
+    assert len(result.skipped) > 0
+
+
+def test_bisect_never_cuts_between_pages_nothing_links_yet():
+    a = [{"Ünvan": "ALFA LTD"}] * 10 + [{"Sicil": A_SICIL, "Ünvan": "ALFA LTD"}] * 10
+    b = [{"Mersis": B_MERSIS, "Ünvan": "BETA AŞ"}] * 10 + [{"Mersis": B_MERSIS}] * 10
+    expected, got, _reads, _result = mixed_full_and_fast(a + b)
+    assert got == expected and [n for n, _ in got] == [20, 20]
+
+
+def test_bisect_old_and_new_unvan_do_not_split_a_firm():
+    old, new = "ALFA LTD", "ALFA GIDA TEKSTİL SANAYİ VE TİCARET ANONİM ŞİRKETİ"
+    a = ([{"Ünvan": old}] * 8 + [{"Sicil": A_SICIL, "Eski": old, "Ünvan": new}]
+         + [{"Ünvan": new}] * 8 + [{"Sicil": A_SICIL}] * 8)
+    b = [{"Sicil": B_SICIL, "Ünvan": "BETA AŞ"}] * 15
+    expected, got, _reads, _result = mixed_full_and_fast(a + b)
+    assert got == expected and [n for n, _ in got] == [25, 15]
+
+
+def test_bisect_with_conflicting_keys_reads_few_pages():
+    a = [{"Sicil": A_SICIL, "Mersis": A_MERSIS}] * 60
+    b = [{"Sicil": B_SICIL, "Mersis": B_MERSIS}] * 60
+    expected, got, reads, result = mixed_full_and_fast(a + b)
+    assert got == expected and len(result.skipped) > 90

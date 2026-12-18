@@ -18,7 +18,14 @@ import pypdfium2 as pdfium
 from PIL import Image
 
 from evrakci.pipeline.cuts import Document, compute_documents, cut_kinds
-from evrakci.pipeline.fastsplit import SplitOptions, bisect_runs, split_runs
+from evrakci.pipeline.fastsplit import (
+    DIFFERENT,
+    SAME,
+    UNKNOWN,
+    SplitOptions,
+    bisect_runs,
+    split_runs,
+)
 from evrakci.pipeline.firms import PageKeys, RoleValue, link_firms, place
 from evrakci.pipeline.job import STAFF_REASONS, GroupMark, Job, parse_page_id
 from evrakci.pipeline.ocr.engine import EngineUnavailable, OcrEngine
@@ -115,6 +122,71 @@ def _run_key(job: Job, template: Template, pid: str) -> tuple[tuple[str, str], .
     return found or None
 
 
+def _identity(job: Job, template: Template, pid: str) -> tuple | None:
+    """The page's trusted role values (any key or firm name), or None when it has none."""
+    found = tuple(sorted(
+        (value.variable, ck) for value in _role_values(job, template, pid)
+        if not value.flagged and value.fits and value.confidence >= template.min_confidence
+        and (ck := compare_key(value.text, template.equivalents))))
+    return found or None
+
+
+class _Relation:
+    """Whether two read pages are one firm, for the bisect: the firm linking of the grouping
+    (every key and firm name; values read together on one page are one firm) over the pages
+    read so far. SAME: linked into one firm, or one firm name in common. DIFFERENT: a key
+    variable has a value on each side and the two share none (nor are they within the
+    tolerance). UNKNOWN otherwise: nothing links them yet (e.g. a Mersis No on one, only an
+    ünvan on the other), so the range is searched on and never cut. Names never make
+    DIFFERENT: an old and a new ünvan of one firm are different texts."""
+
+    def __init__(self, job: Job, template: Template, pages: Sequence[str],
+                 probed: set[str]) -> None:
+        self.job, self.template, self.pages, self.probed = job, template, pages, probed
+        self.key_variables = {v.key for v in template.group_keys()}
+        self._seen = -1
+        self.links = None
+        self.firm_keys: dict[int, dict[str, set[str]]] = {}
+
+    def _update(self) -> None:
+        if len(self.probed) == self._seen:
+            return
+        self._seen = len(self.probed)
+        t = self.template
+        read = [pid for pid in self.pages if pid in self.probed]
+        self.links = link_firms([PageKeys(pid, _role_values(self.job, t, pid)) for pid in read],
+                                t.group_tolerance, t.equivalents, t.min_confidence)
+        self.firm_keys = {}
+        for pid in read:
+            firm = self.links.firm_of(pid)
+            if firm is not None:
+                into = self.firm_keys.setdefault(firm, {})
+                for var, ck in self._keys(pid).items():
+                    into.setdefault(var, set()).add(ck)
+
+    def _keys(self, pid: str) -> dict[str, str]:
+        return {var: ck for var, (ck, _text) in self.links.trusted.get(pid, {}).items()
+                if var in self.key_variables}
+
+    def __call__(self, a: str, b: str) -> str:
+        self._update()
+        fa, fb = self.links.firm_of(a), self.links.firm_of(b)
+        if fa is not None and fa == fb:
+            return SAME
+        names_a = set(self.links.trusted_names.get(a, {}).values())
+        if names_a & set(self.links.trusted_names.get(b, {}).values()):
+            return SAME
+        keys_a = (self.firm_keys.get(fa) if fa is not None else None) or {
+            var: {ck} for var, ck in self._keys(a).items()}
+        keys_b = (self.firm_keys.get(fb) if fb is not None else None) or {
+            var: {ck} for var, ck in self._keys(b).items()}
+        tolerance = self.template.group_tolerance
+        for var in keys_a.keys() & keys_b.keys():
+            if not any(distance(x, y) <= tolerance for x in keys_a[var] for y in keys_b[var]):
+                return DIFFERENT
+        return UNKNOWN
+
+
 def _same_run(_template: Template):
     """Two run keys close a gap only when every shared key is the same comparison key. The
     template's tolerance is left to the grouping: a near key (OCR noise, or another firm with
@@ -175,12 +247,20 @@ def read_runs(
                     return None if pid in result.failed else _run_key(job, template, pid)
 
             if options.bisect:
-                def keys_at(indices: list[int], key_at=key_at) -> list:
+                def identity_at(i: int, pages=pages, key_at=key_at):
+                    key_at(i)  # reads the page
+                    return _identity(job, template, pages[i])
+
+                def keys_at(indices: list[int], identity_at=identity_at) -> list:
                     if len(indices) == 1 or workers < 2:
-                        return [key_at(i) for i in indices]
+                        return [identity_at(i) for i in indices]
                     with ThreadPoolExecutor(min(workers, len(indices))) as pool:
-                        return list(pool.map(key_at, indices))
-                bisect_runs(len(pages), keys_at, same, options.lookahead)
+                        return list(pool.map(identity_at, indices))
+
+                relation = _Relation(job, template, pages, probed)
+                bisect_runs(len(pages), keys_at, lookahead=options.lookahead,
+                            relation=lambda i, j, relation=relation, pages=pages:
+                            relation(pages[i], pages[j]))
                 continue
             # a new scanned file is a likely place for a cut (a hint: it never makes one)
             files = [parse_page_id(pid)[0] for pid in pages]

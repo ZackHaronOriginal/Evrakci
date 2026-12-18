@@ -35,8 +35,8 @@ from __future__ import annotations
 from collections.abc import Callable, Hashable, Sequence
 from dataclasses import dataclass
 
-__all__ = ["DEFAULT_LOOKAHEAD", "DEFAULT_MAX_SPAN", "SplitOptions", "SplitResult", "bisect_runs",
-           "split_runs"]
+__all__ = ["DEFAULT_LOOKAHEAD", "DEFAULT_MAX_SPAN", "DIFFERENT", "SAME", "UNKNOWN", "SplitOptions",
+           "SplitResult", "bisect_runs", "split_runs"]
 
 DEFAULT_MAX_SPAN = 5  # pages left unread in a row at most; a longer hidden document is found
 DEFAULT_LOOKAHEAD = 3  # pages read after a key-less probe, looking for a key
@@ -177,17 +177,27 @@ def split_runs(
     return SplitResult(frozenset(known), tuple(cuts))
 
 
+SAME, DIFFERENT, UNKNOWN = "same", "different", "unknown"
+
+
 def bisect_runs(
     count: int,
     keys_at: Callable[[list[int]], list[Key]],
     same: Callable[[Hashable, Hashable], bool] | None = None,
     lookahead: int = DEFAULT_LOOKAHEAD,
+    relation: Callable[[int, int], str] | None = None,
 ) -> SplitResult:
     """Binary segmentation of pages 0 .. count-1, trusting the range rule (a firm's pages are
     one unbroken run in the chosen order). The first and last page with a key are read; when
     they are one firm, every page between is that firm and none is read. Otherwise the middle
     is read and both halves are searched the same way, until each cut lies between two
     neighbouring read pages. D runs cost about 2 + (D - 1) log2(N / D) reads.
+
+    `relation(i, j)` says whether two read pages are one firm: SAME, DIFFERENT (their values
+    conflict) or UNKNOWN (nothing links them yet, e.g. one shows only a Mersis No and the
+    other only an ünvan). It is asked again every round, as each read page can link more
+    values. An UNKNOWN range is searched on like a DIFFERENT one, but never cut: between two
+    neighbouring pages it is left to the grouping. Default: `same` on the keys.
 
     A probe page without a usable key is replaced by its nearest neighbours inside the range,
     up to `lookahead` of them; when none has a key, every page of the range is read (the
@@ -200,6 +210,11 @@ def bisect_runs(
     same = same or (lambda a, b: a == b)
     known: dict[int, Key] = {}
     cuts: list[int] = []
+
+    def compare(i: int, j: int) -> str:
+        if relation is not None:
+            return relation(i, j)
+        return SAME if same(known[i], known[j]) else DIFFERENT
 
     def read(pages: list[int]) -> None:
         todo = sorted({i for i in pages if i not in known})
@@ -233,13 +248,11 @@ def bisect_runs(
             out += [i for i in (middle + step, middle - step) if a < i < b]
         return out
 
-    # open ranges (a, b): both read with a key, of different firms; tries: candidates left
-    open_ranges = [(low, high)] if not same(known[low], known[high]) else []
+    # open ranges (a, b): both ends read with a key, not known to be one firm
+    open_ranges = [(low, high)] if low != high else []
     while open_ranges:
-        probes: dict[tuple[int, int], list[int]] = {}
-        for a, b in open_ranges:
-            if b - a > 1:
-                probes[(a, b)] = nearest(a, b)
+        open_ranges = [(a, b) for a, b in open_ranges if compare(a, b) != SAME]
+        probes = {(a, b): nearest(a, b) for a, b in open_ranges if b - a > 1}
         # a round: the nearest-the-middle candidate of every range; key-less ones move on to
         # the next candidate in the next round, up to `lookahead` more, then read the range
         found: dict[tuple[int, int], int | None] = {}
@@ -262,20 +275,18 @@ def bisect_runs(
         next_ranges = []
         for a, b in open_ranges:
             if b - a == 1:
-                cuts.append(b)
+                if compare(a, b) == DIFFERENT:
+                    cuts.append(b)
                 continue
             m = found.get((a, b))
-            if m is None:  # every page between was read: cut where the keys change
+            if m is None:  # every page between was read: cut where the firms differ
                 last = a
                 for i in range(a + 1, b + 1):
                     if known.get(i) is not None:
-                        if not same(known[i], known[last]):
+                        if compare(last, i) == DIFFERENT:
                             cuts.append(i)
                         last = i
                 continue
-            if not same(known[a], known[m]):
-                next_ranges.append((a, m))
-            if not same(known[m], known[b]):
-                next_ranges.append((m, b))
+            next_ranges += [(a, m), (m, b)]
         open_ranges = next_ranges
     return SplitResult(frozenset(known), tuple(sorted(cuts)))

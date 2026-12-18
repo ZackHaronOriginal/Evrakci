@@ -585,3 +585,20 @@ def test_colons_in_a_combined_value_are_dropped_from_each_part():
     values = read_by_name(_combined_template(), 1, blank, engine)
     assert values["Mersis No"].value == "012345678901234"
     assert values["Ticaret Sicil No"].value == "0345"
+
+
+def test_an_eski_unvan_line_is_not_read_as_the_plain_unvan():
+    """"Unvan" is within reach of "Unvanı" on the Eski line; that line belongs to the
+    variable labelled "Eski Ticaret Unvanı", so Ünvan reads the Yeni line."""
+    t = Template(id="t", name="T")
+    for name, labels in (("Ünvan", ["Unvan", "Yeni Ticaret Unvanı"]),
+                         ("Eski Ünvan", ["Eski Ticaret Unvanı"])):
+        t.add_variable(name)
+        t.add_section(name, Section(1, (0.0, 0.0, 210.0, 297.0),
+                                    anchor=Anchor(labels, None, (1.0, -1.0, 80.0, 6.0))))
+    words = [w("Eski", 300, 400, 80), w("Ticaret", 390, 400, 150), w("Unvanı", 550, 400, 130),
+             w("Yeni", 300, 600, 80), w("Ticaret", 390, 600, 150), w("Unvanı", 550, 600, 130)]
+    found = []
+    read_document(t, 1, blank, LabelEngine(words), on_label=found.append)
+    names = t.names_by_key()
+    assert {names[f.key]: f.label[1] for f in found} == {"Ünvan": 600, "Eski Ünvan": 400}

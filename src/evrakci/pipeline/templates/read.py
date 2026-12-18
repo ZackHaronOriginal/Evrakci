@@ -96,6 +96,14 @@ def _band_words(engine: OcrEngine, page: Image.Image, band: Box) -> list[Word]:
                  w.confidence) for w in read(page.crop(band))]
 
 
+def _other_labels(section: Section, template: Template) -> list[str]:
+    """The labels of the other variables' label sections (their own lists only)."""
+    return [label for variable in template.variables
+            if all(mine is not section for mine in variable.sections)
+            for other in variable.sections if other.anchor is not None
+            for label in other.anchor.labels]
+
+
 def _find(section: Section, page: Image.Image, lines: list[Line], labels: list[str],
           template: Template, bands: BandLines | None = None
           ) -> tuple[LabelMatch | None, list[Line]]:
@@ -105,10 +113,11 @@ def _find(section: Section, page: Image.Image, lines: list[Line], labels: list[s
     search = mm_box_to_pixels(section.box_mm, page.size)
     if search is None:
         return None, lines
-    match = find_label(lines, labels, search, template.equivalents)
+    others = _other_labels(section, template)
+    match = find_label(lines, labels, search, template.equivalents, others)
     if match is None and bands is not None:
         for band in bands(search):
-            match = find_label(band, labels, search, template.equivalents)
+            match = find_label(band, labels, search, template.equivalents, others)
             if match is not None:
                 return match, band
     return match, lines

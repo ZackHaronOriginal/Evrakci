@@ -180,15 +180,21 @@ def find_label(
     variants: Sequence[str],
     search_px: Box | None = None,
     equivalents: Sequence[tuple[str, str]] = (),
+    others: Sequence[str] = (),
 ) -> LabelMatch | None:
     """The label closest to the top-left of the search area, in reading order.
 
     Every variant is searched; the match on the topmost line wins, then the leftmost on that
     line. A longer variant only wins over a shorter one at the same spot. `search_px` is the
     search area in pixels (None: the whole page); only words whose centre lies inside it count.
-    A phrase matches within `max(1, len(label key) // 6)` edits.
+    A phrase matches within `max(1, len(label key) // 6)` edits. `others` are other
+    variables' labels: where one of them is the better match ("Eski Ticaret Unvanı" around
+    "Unvan"), that place is theirs and not a match here.
     """
-    places = _places(_candidates(lines, variants, search_px, equivalents))
+    own = list(variants)
+    foreign = [v for v in others if v not in own]
+    places = _places(_candidates(lines, own + foreign, search_px, equivalents),
+                     set(own) if foreign else None)
     return places[0] if places else None
 
 
@@ -224,13 +230,16 @@ def _candidates(
     return candidates
 
 
-def _places(candidates: list[tuple[int, int, int, int, int, str, Box]]) -> list[LabelMatch]:
+def _places(candidates: list[tuple[int, int, int, int, int, str, Box]],
+            own: set[str] | None = None) -> list[LabelMatch]:
     """The distinct places a label matched, best first (reading order)."""
     candidates.sort()
     places: list[tuple[Box, int, str]] = []
     for *rest, variant, box in candidates:
         if not any(_overlap(box, seen) for seen, _, _ in places):
             places.append((box, rest[3], variant))
+    if own is not None:  # a place taken by a longer label of another variable is not ours
+        places = [place for place in places if place[2] in own]
     return [LabelMatch(box, edits, len(places), variant) for box, edits, variant in places]
 
 

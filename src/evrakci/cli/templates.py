@@ -734,7 +734,8 @@ def add_commands(commands: argparse._SubParsersAction) -> None:
     command(
         "bicim",
         shape_command,
-        "değişkenin değer biçimlerini yönetir (# rakam, @ harf, + bir ya da daha çok): "
+        "değişkenin değer biçimlerini yönetir (# rakam, @ harf, * herhangi bir karakter; "
+        "+ bir ya da daha çok, {3-4} 3 ile 4 arası): "
         "ekle MASKE, kaldir SIRA, listele",
         tid,
         var,

@@ -1,8 +1,9 @@
 """Value shapes: short masks the user types to say what a variable's value looks like.
 
-`#` is one digit, `@` one letter (Turkish letters included), `+` after either means one or
-more of it, anything else stands for itself. The masks live in the user's template; nothing
-here knows any field.
+`#` is one digit, `@` one letter (Turkish letters included), `*` any one character. After
+any of them, `+` means one or more of it and `{n}`, `{n-m}` or `{n-}` exactly n, n to m, or
+n or more of it. Anything else stands for itself. The masks live in the user's template;
+nothing here knows any field.
 """
 
 from __future__ import annotations
@@ -14,8 +15,8 @@ from dataclasses import replace
 from evrakci.pipeline.templates.model import Template, TemplateError, Variable
 from evrakci.pipeline.templates.values import SectionReading, VariableValue, strip_suffix
 
-__all__ = ["SHAPE_PROBLEM", "compile_shape", "judge_value", "judged", "matches",
-           "shape_problem", "shape_suggestion"]
+__all__ = ["DATE", "NUMBER", "SHAPE_PROBLEM", "TEXT", "build_shape", "compile_shape",
+           "judge_value", "judged", "matches", "shape_problem", "shape_suggestion"]
 
 SHAPE_PROBLEM = "Biçime uymuyor"  # a reading's problem when it fits none of the shapes
 
@@ -29,23 +30,58 @@ _TO_LETTER = {"0": ("O", "o"), "1": ("I", "l"), "5": ("S", "s"), "8": ("B", "b")
               "2": ("Z", "z")}
 
 
+_CLASSES = {"#": _DIGIT, "@": _LETTER, "*": "."}
+_RANGE = re.compile(r"\{(\d+)(?:(-)(\d*))?\}")
+
+
 def compile_shape(mask: str) -> re.Pattern:
     if not isinstance(mask, str) or not mask.strip():
         raise TemplateError("Biçim boş olamaz.")
     mask = mask.strip()
     parts: list[str] = []
     previous_class = False
-    for char in mask:
-        if char == "+":
+    i = 0
+    while i < len(mask):
+        char = mask[i]
+        if char in "+{":
             if not previous_class:
                 raise TemplateError(
-                    f"Biçimde + yalnızca # veya @ işaretinden sonra olabilir: {mask}")
-            parts[-1] += "+"
+                    f"Biçimde {char} yalnızca #, @ veya * işaretinden sonra olabilir: {mask}")
+            if char == "+":
+                parts[-1] += "+"
+                i += 1
+            else:
+                found = _RANGE.match(mask, i)
+                least = int(found.group(1)) if found else 0
+                most = (found.group(3) or "") if found else ""
+                if not found or least < 1 or (most and int(most) < least):
+                    raise TemplateError(f"Biçimde sayı aralığı yanlış yazılmış: {mask}")
+                parts[-1] += (f"{{{least},{most}}}" if found.group(2)
+                              else f"{{{least}}}")
+                i = found.end()
             previous_class = False
             continue
-        previous_class = char in "#@"
-        parts.append(_DIGIT if char == "#" else _LETTER if char == "@" else re.escape(char))
+        previous_class = char in _CLASSES
+        parts.append(_CLASSES.get(char, re.escape(char)))
+        i += 1
     return re.compile("".join(parts), re.IGNORECASE)
+
+
+NUMBER, TEXT, DATE = "sayi", "metin", "tarih"  # the kinds `build_shape` makes a mask for
+
+
+def build_shape(kind: str, least: int | None = None, most: int | None = None) -> str:
+    """The mask of a whole number or a text of `least` to `most` digits or characters (None:
+    no limit), or of a date (gg.aa.yyyy)."""
+    if kind == DATE:
+        return "##.##.####"
+    sign = "#" if kind == NUMBER else "*"
+    if least is None and most is None:
+        return sign + "+"
+    low = least or 1
+    if most is None:
+        return f"{sign}{{{low}-}}"
+    return f"{sign}{{{low}}}" if low == most else f"{sign}{{{low}-{most}}}"
 
 
 def _compiled(shapes: Sequence[str]) -> list[re.Pattern]:

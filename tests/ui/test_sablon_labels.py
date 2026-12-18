@@ -301,7 +301,8 @@ def test_shapes_button_opens_a_dialog_with_the_hint(screen, monkeypatch):
                         lambda self: seen.append((self.hint.text(), self.error.text())))
     assert screen.side.shapes_button.text() == "Biçimler…"
     screen.side.shapes_button.click()
-    assert seen == [("# rakam, @ harf, + bir ya da daha çok", "")]
+    assert seen == [("# rakam, @ harf, * herhangi bir karakter; ardından + bir ya da daha "
+                      "çok, {3-4} 3 ile 4 arası, {16} tam 16, {3-} 3 ya da daha çok", "")]
     assert SHAPE_HINT == seen[0][0]
 
 
@@ -322,6 +323,27 @@ def test_shapes_add_and_remove_in_one_step_each(screen):
     assert screen.template.variable("Firma").shapes == ["####", "@+/#+"]
     assert card.list.count() == 2
     assert screen.side.shapes_button.text() == "Biçimler (2)…"
+
+
+def test_a_rule_is_built_from_kind_and_length(screen):
+    card = screen.side.shapes
+    card.kind.setCurrentText("Tam sayı")
+    card.least.setValue(16)
+    card.most.setValue(16)
+    card.build.click()
+    card.kind.setCurrentText("Tam sayı")
+    card.least.setValue(3)
+    card.most.setValue(4)
+    card.build.click()
+    card.kind.setCurrentText("Metin")
+    card.least.setValue(0)
+    card.most.setValue(0)  # 0: no limit
+    card.build.click()
+    assert screen.template.variable("Firma").shapes == ["#{16}", "#{3-4}", "*+"]
+    card.kind.setCurrentText("Tarih")
+    assert not card.least.isEnabled() and not card.most.isEnabled()
+    card.build.click()
+    assert screen.template.variable("Firma").shapes[-1] == "##.##.####"
 
 
 def test_a_bad_shape_is_said_in_the_card_and_what_was_typed_stays(screen):

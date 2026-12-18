@@ -84,3 +84,48 @@ def test_model_add_remove_and_serialise():
     assert t.variable("No").shapes == ["####"]
     with pytest.raises(TemplateError):
         t.remove_shape("No", 5)
+
+
+# -- ranges, any text and the shape builder ----------------------------------------------------
+
+from evrakci.pipeline.templates.shapes import DATE, NUMBER, TEXT, build_shape  # noqa: E402
+
+
+@pytest.mark.parametrize(("mask", "good", "bad"), [
+    ("#{3-4}", ["123", "4711"], ["12", "12345", "12a"]),
+    ("#{16}", ["0123456789012345"], ["012345678901234", "01234567890123456"]),
+    ("#{3-}", ["123", "123456789"], ["12"]),
+    ("@{2-3}", ["AB", "ÇĞİ"], ["A", "ABCD", "A1"]),
+    ("*{3-10}", ["Örnek A.Ş.", "a b"], ["ab", "Örnek Ticaret A.Ş."]),
+    ("*+", ["anything at all 1/2"], [""]),
+    ("*", ["a"], ["ab"]),
+])
+def test_ranges_and_any_text(mask, good, bad):
+    for value in good:
+        assert matches(value, [mask]), value
+    for value in bad:
+        assert not matches(value, [mask]), value
+
+
+@pytest.mark.parametrize("mask", ["{3}", "#{}", "#{4-3}", "#{a}", "#{3", "#{0}", "#+{3}"])
+def test_invalid_ranges_raise(mask):
+    with pytest.raises(TemplateError):
+        compile_shape(mask)
+
+
+@pytest.mark.parametrize(("kind", "least", "most", "mask"), [
+    (NUMBER, 16, 16, "#{16}"),
+    (NUMBER, 3, 4, "#{3-4}"),
+    (NUMBER, 3, None, "#{3-}"),
+    (NUMBER, None, None, "#+"),
+    (TEXT, None, None, "*+"),
+    (TEXT, 5, 120, "*{5-120}"),
+    (DATE, None, None, "##.##.####"),
+])
+def test_build_shape(kind, least, most, mask):
+    assert build_shape(kind, least, most) == mask
+    compile_shape(mask)
+
+
+def test_suggestion_works_with_ranges():
+    assert shape_suggestion("47I1", ["#{3-4}"]) == "4711"

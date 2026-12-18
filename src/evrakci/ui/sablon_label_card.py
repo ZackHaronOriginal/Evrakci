@@ -24,14 +24,18 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QSizePolicy,
+    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
 
+from evrakci.pipeline.templates.shapes import DATE, NUMBER, TEXT, build_shape
 from evrakci.ui import theme
 
 NO_LIST = "Yok"  # the combo's first item: no shared list
-SHAPE_HINT = "# rakam, @ harf, + bir ya da daha çok"
+SHAPE_HINT = ("# rakam, @ harf, * herhangi bir karakter; ardından + bir ya da daha çok, "
+              "{3-4} 3 ile 4 arası, {16} tam 16, {3-} 3 ya da daha çok")
+SHAPE_KINDS = (("Tam sayı", NUMBER), ("Metin", TEXT), ("Tarih", DATE))
 SHAPE_ROWS = 3  # rows the shapes list shows before it scrolls
 LABEL_ROWS = 3  # lines the labels field shows before it scrolls
 
@@ -270,6 +274,21 @@ class ShapesDialog(QDialog):
         entry.addWidget(self.add)
         entry.addWidget(self.remove)
         card.addLayout(entry)
+        # or a rule from a kind and a length: "Tam sayı, 3 ile 4" is #{3-4}
+        rule = QHBoxLayout()
+        rule.setSpacing(m.size("s2"))
+        self.kind = QComboBox()
+        self.kind.setAccessibleName("Değer türü")
+        for text, kind in SHAPE_KINDS:
+            self.kind.addItem(text, kind)
+        self.least = self._length("En az", "En az kaç rakam ya da karakter (0: sınırsız)")
+        self.most = self._length("En çok", "En çok kaç rakam ya da karakter (0: sınırsız)")
+        self.build = _button("Kural ekle", "Türden ve uzunluktan biçim ekle")
+        rule.addWidget(self.kind, 1)
+        rule.addWidget(self.least)
+        rule.addWidget(self.most)
+        rule.addWidget(self.build)
+        card.addLayout(rule)
         self.hint = QLabel(SHAPE_HINT)
         self.hint.setWordWrap(True)
         self.hint.setProperty("textRole", "secondary")
@@ -289,6 +308,8 @@ class ShapesDialog(QDialog):
         close_row.addWidget(self.close_button)
         card.addLayout(close_row)
 
+        self.kind.currentIndexChanged.connect(self._kind_changed)
+        self.build.clicked.connect(self._build)
         self.add.clicked.connect(self._add)
         self.entry.returnPressed.connect(self._add)
         self.entry.textEdited.connect(lambda _t: self.set_error(""))
@@ -305,6 +326,27 @@ class ShapesDialog(QDialog):
         if 0 <= chosen < self.list.count():
             self.list.setCurrentRow(chosen)
         self.remove.setEnabled(bool(self.list.selectedItems()))
+
+    @staticmethod
+    def _length(prefix: str, name: str) -> QSpinBox:
+        box = QSpinBox()
+        box.setRange(0, 999)
+        box.setPrefix(prefix + " ")
+        box.setSpecialValueText(prefix + ": sınırsız")
+        box.setAccessibleName(name)
+        return box
+
+    def _kind_changed(self) -> None:
+        dated = self.kind.currentData() == DATE
+        self.least.setEnabled(not dated)
+        self.most.setEnabled(not dated)
+
+    def _build(self) -> None:
+        least, most = self.least.value() or None, self.most.value() or None
+        if least is not None and most is not None and most < least:
+            self.set_error("En çok, en azdan küçük olamaz.")
+            return
+        self.shape_added.emit(build_shape(self.kind.currentData(), least, most))
 
     def _add(self) -> None:
         self.shape_added.emit(self.entry.text())

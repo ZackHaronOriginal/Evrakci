@@ -25,7 +25,8 @@ from evrakci.pipeline.exporting import (
     may_delete_after_export,
     plan_names,
 )
-from evrakci.pipeline.inputs import ORDERS, sorted_pdfs
+from evrakci.pipeline.fastsplit import DEFAULT_LOOKAHEAD, DEFAULT_MAX_SPAN, SplitOptions
+from evrakci.pipeline.inputs import ORDERS, TIES, sorted_pdfs
 from evrakci.pipeline.job import (
     UNCERTAIN_REASONS,
     Job,
@@ -47,7 +48,7 @@ from evrakci.pipeline.plan import (
 )
 from evrakci.pipeline.render import render_page
 from evrakci.pipeline.review import needs_reading, store_reading
-from evrakci.pipeline.runs import failed_text, read_pages
+from evrakci.pipeline.runs import failed_text, read_pages, read_runs
 from evrakci.pipeline.select import (
     FARKLI_BY,
     FARKLI_REFERENCE,
@@ -133,7 +134,7 @@ def input_pdfs(args: argparse.Namespace) -> list[Path]:
         return named
     if not args.klasor.is_dir():
         raise UserError(f"Klasör bulunamadı: {args.klasor}")
-    files = sorted_pdfs(args.klasor, args.sirala)
+    files = sorted_pdfs(args.klasor, args.sirala, tie=args.esitlik)
     if not files:
         raise UserError(f"Klasörde PDF yok: {args.klasor}")
     return files
@@ -713,9 +714,18 @@ def make_plan(args: argparse.Namespace, store: JobStore) -> int:
 
     total = len(page_ids)
     failed: dict[str, str] = {}
+    skipped: frozenset[str] = frozenset()
     lists = _label_lists(args)
+    options = split_options(args)
     try:
-        for base in range(0, total, PLAN_CHUNK):
+        if options.fast:  # one search over the range: it is saved when it ends or stops
+            result = read_runs(job, template, page_ids, page_image, engine, options,
+                               progress=lambda done, of: print(
+                                   f"\rOkunuyor: {done} sayfa ({of} sayfanın)", end="",
+                                   file=sys.stderr, flush=True), lists=lists)
+            failed.update(result.failed)
+            skipped = result.skipped
+        for base in range(0, total if not options.fast else 0, PLAN_CHUNK):
             def progress(done: int, _of: int, base: int = base) -> None:
                 print(f"\rOkunuyor: {base + done}/{total} sayfa", end="", file=sys.stderr,
                       flush=True)
@@ -733,9 +743,11 @@ def make_plan(args: argparse.Namespace, store: JobStore) -> int:
     finally:
         store.save(job)
     plan = build_plan(job, template, page_ids, {b.id: b.file_name for b in job.batches},
-                      lists)
+                      lists, skipped)
     write_plan(plan, args.cikti)
     print(summary_text(plan))
+    if options.fast:
+        print(f"Hızlı bölme: {total - len(skipped)} / {total} sayfa okundu")
     if failed:  # stored as unreadable; running the command again tries them again
         print(f"{failed_text(job, failed)} (komutu yeniden çalıştırınca yeniden denenir)")
         for pid in sorted(failed, key=job.position_of):
@@ -932,11 +944,43 @@ def remove_batch(args: argparse.Namespace, store: JobStore) -> int:
     return 0
 
 
+def _count(text: str) -> int:
+    value = int(text)
+    if value < 0:
+        raise argparse.ArgumentTypeError("0 ya da daha büyük bir sayı verin")
+    return value
+
+
+def add_split_options(p: argparse.ArgumentParser) -> None:
+    """Hızlı bölme (spec 2026-12-18-fast-split-design.md): read only the pages needed."""
+    p.add_argument("--hizli", action="store_true",
+                   help="hızlı bölme: her sayfayı değil, kesimleri bulmaya yetenleri okur")
+    p.add_argument("--atlama", type=_count, default=DEFAULT_MAX_SPAN, metavar="N",
+                   help="okunmadan geçilecek en çok sayfa (varsayılan "
+                        f"{DEFAULT_MAX_SPAN}; daha uzun araya giren belge hep bulunur; 0: hepsi)")
+    p.add_argument("--ileri-bak", type=_count, default=DEFAULT_LOOKAHEAD, metavar="N",
+                   help="anahtarı okunamayan sayfadan sonra bakılacak sayfa (varsayılan "
+                        f"{DEFAULT_LOOKAHEAD})")
+    p.add_argument("--ipucusuz", action="store_true",
+                   help="yeni dosyanın başladığı sayfaya önce bakma")
+    p.add_argument("--tahminsiz", action="store_true",
+                   help="belge uzunluğunu bir öncekinden tahmin etme")
+
+
+def split_options(args: argparse.Namespace) -> SplitOptions:
+    return SplitOptions(fast=args.hizli, max_span=args.atlama, lookahead=args.ileri_bak,
+                        hints=not args.ipucusuz, predict=not args.tahminsiz)
+
+
 def add_folder_options(p: argparse.ArgumentParser) -> None:
     p.add_argument("--klasor", type=Path, metavar="KLASOR",
                    help="PDF'ler yerine bir klasördeki bütün PDF'ler (--sirala sırasıyla)")
     p.add_argument("--sirala", choices=ORDERS, default=ORDERS[0],
-                   help="--klasor sırası: olusturma (varsayılan), degistirme, ad")
+                   help="--klasor sırası: olusturma (varsayılan), degistirme, ad, pdf (PDF "
+                        "içindeki oluşturma tarihi), boyut")
+    p.add_argument("--esitlik", choices=TIES, default=TIES[0],
+                   help="sırası eşit dosyalarda: ad (varsayılan, doğal sıra), olusturma, "
+                        "degistirme, boyut")
 
 
 def add_commands(commands: argparse._SubParsersAction) -> None:
@@ -1116,6 +1160,7 @@ def add_commands(commands: argparse._SubParsersAction) -> None:
     p.add_argument("--sayfalar", metavar="BAS-SON", help="yalnızca bu sayfalar, örn. 1-40")
     p.add_argument("--cikti", type=Path, required=True, metavar="PLAN.json",
                    help="yazılacak plan dosyası")
+    add_split_options(p)
     p.set_defaults(handler=make_plan)
 
     p = job_commands.add_parser("plan-uygula", help="plan dosyasını işe uygular")

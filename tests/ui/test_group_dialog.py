@@ -287,3 +287,74 @@ def test_a_page_that_cannot_be_read_is_counted_and_the_rest_is_grouped(qtbot, mo
     assert ctl.job.page_values["b1/2"]  # kept as unreadable ...
     assert "b1/2" not in ctl.job.page_value_sources  # ... and tried again by the next read
     assert len(ctl.job.page_value_sources) == 5
+
+
+@pytest.fixture
+def keep_fast_options():
+    from evrakci.ui import kontrol_group
+
+    saved = kontrol_group._last_options
+    yield
+    kontrol_group._last_options = saved
+
+
+def test_hizli_bolme_reads_fewer_pages_and_gives_the_same_documents(qtbot, monkeypatch, setup,
+                                                                    keep_fast_options):
+    from evrakci.ui import kontrol_group
+
+    screen, ctl, _templates, template = setup
+    keys = ["11111111"] * 4 + ["22222222"] * 2
+    rendered = []
+    real = kontrol_group.render_page
+
+    def render(path, index, rotation=0):
+        rendered.append(index)
+        return real(path, index, rotation)
+
+    class ByPage(FakeEngine):
+        def read_region(self, image):
+            return Reading(keys[rendered[-1]], 0.95)
+
+    monkeypatch.setattr(kontrol_group, "render_page", render)
+    screen.engine = lambda: ByPage([])
+
+    def fast_then_apply(dialog):
+        dialog.fast.setChecked(True)
+        dialog.max_span.setValue(1)
+        dialog.read.click()
+        qtbot.waitUntil(lambda: not dialog.running(), timeout=20000)
+        dialog.apply.click()
+
+    seen = []
+
+    def exec_(dialog):
+        seen.append(dialog)
+        fast_then_apply(dialog)
+        return dialog.result is not None
+
+    monkeypatch.setattr(GroupDialog, "exec", exec_)
+    screen.group_by_value()
+    dialog = seen[0]
+    assert dialog.fast_box.isVisibleTo(dialog)
+    assert sorted(rendered) == [0, 1, 3, 4, 5]  # page 3 of 6 (index 2) was not read
+    assert dialog.summary.text() == "2 belge, 0 belirsiz kesim · 5 / 6 sayfa okundu"
+    assert [list(d.page_ids) for d in ctl.documents()] == [["b1/0", "b1/1", "b1/2", "b1/3"],
+                                                     ["b1/4", "b1/5"]]
+    assert "b1/2" not in ctl.job.page_values  # nothing stored for a page not read
+    assert kontrol_group._last_options.fast and kontrol_group._last_options.max_span == 1
+    again = GroupDialog(ctl, {template.id: template}, ctl.job.ordered_page_ids(), template.id,
+                        lambda: FakeEngine([]), screen)
+    qtbot.addWidget(again)
+    assert again.fast.isChecked() and again.max_span.value() == 1  # remembered
+
+
+def test_hizli_bolme_is_off_by_default(qtbot, setup, keep_fast_options):
+    from evrakci.ui import kontrol_group
+
+    kontrol_group._last_options = kontrol_group.SplitOptions()
+    screen, ctl, _templates, template = setup
+    dialog = GroupDialog(ctl, {template.id: template}, ctl.job.ordered_page_ids(), template.id,
+                         lambda: FakeEngine([]), screen)
+    qtbot.addWidget(dialog)
+    assert not dialog.fast.isChecked() and not dialog.fast_box.isVisibleTo(dialog)
+    assert dialog.options() == kontrol_group.SplitOptions()

@@ -202,8 +202,12 @@ def _choose(monkeypatch, folder, label):
                         lambda *a, **k: str(folder))
     seen = {}
 
-    def pick(_parent, _title, _text, items, current, _editable):
-        seen["items"], seen["current"] = list(items), current
+    def pick(_parent, _title, text, items, current, _editable):
+        seen.setdefault("items", list(items))  # the order (the first question)
+        seen.setdefault("current", current)
+        seen.setdefault("questions", []).append(text)
+        if text == "Eşit olanlarda:":  # the tie-break: the default, file name
+            return items[current], True
         return label if label is not None else items[current], True
 
     monkeypatch.setattr(QInputDialog, "getItem", staticmethod(pick))
@@ -226,8 +230,12 @@ def test_folder_add_follows_the_chosen_order(qtbot, tmp_path, monkeypatch, label
     seen = _choose(monkeypatch, folder, label)
     with qtbot.waitSignal(window.yukle.job_opened, timeout=20000):
         window.yukle.choose_folder()
-    assert seen["items"] == ["Oluşturma tarihi", "Değiştirme tarihi", "Dosya adı"]
+    assert seen["items"] == ["Oluşturma tarihi", "Değiştirme tarihi", "Dosya adı",
+                             "PDF içindeki oluşturma tarihi", "Dosya boyutu"]
     assert seen["current"] == 0
+    # a time order asks what decides between equal times; the name order does not
+    assert seen["questions"] == (["Sıralama:"] if label == "Dosya adı"
+                                 else ["Sıralama:", "Eşit olanlarda:"])
     qtbot.waitUntil(lambda: not window.yukle.busy(), timeout=20000)
     assert _names(window.yukle) == expected  # in order, not-PDF files left out
     assert window.yukle.controller.job.name == "taramalar"
@@ -335,3 +343,26 @@ def test_every_uncertain_reason_has_a_turkish_word():
     assert set(UNCERTAIN_REASONS) <= set(kontrol_paint.MARK_WORDS)
     word = "Aralık sınırı"
     assert SelectDialog.KESIM_WORDS["aralik"] == kontrol_paint.MARK_WORDS["aralik"] == word
+
+
+def test_folder_add_by_the_pdf_date_reads_the_dates_in_a_worker(qtbot, tmp_path, monkeypatch):
+    import threading
+
+    from evrakci.pipeline import inputs
+
+    folder = _folder(tmp_path)
+    window = _yukle(qtbot, tmp_path)
+    dates = {"a.pdf": 3.0, "b.pdf": 1.0, "c.pdf": 2.0}
+    threads = []
+
+    def date(path):
+        threads.append(threading.current_thread() is threading.main_thread())
+        return dates.get(path.name)
+
+    monkeypatch.setattr(inputs, "pdf_creation_date", date)
+    _choose(monkeypatch, folder, "PDF içindeki oluşturma tarihi")
+    with qtbot.waitSignal(window.yukle.job_opened, timeout=20000):
+        window.yukle.choose_folder()
+    qtbot.waitUntil(lambda: not window.yukle.busy(), timeout=20000)
+    assert _names(window.yukle) == ["b.pdf", "c.pdf", "a.pdf"]
+    assert threads and not any(threads)  # never on the window thread

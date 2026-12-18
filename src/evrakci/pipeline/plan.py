@@ -53,9 +53,11 @@ def _shown(value: VariableValue) -> str:
 
 
 def build_plan(job: Job, template: Template, page_ids: Sequence[str],
-               batch_names: Mapping[str, str], lists=None) -> dict:
-    """The plan for `page_ids` (their page values must be read already). Changes nothing."""
-    groups = propose_groups(job, template, page_ids)
+               batch_names: Mapping[str, str], lists=None,
+               skipped: frozenset[str] = frozenset()) -> dict:
+    """The plan for `page_ids` (their page values must be read already, but for the `skipped`
+    pages the fast split left unread). Changes nothing."""
+    groups = propose_groups(job, template, page_ids, skipped)
     required = {v.name for v in template.variables if v.required}
     position = {pid: number for number, pid in enumerate(job.ordered_page_ids(), 1)}
     plan_pages = [pid for group in groups for pid in group.page_ids]
@@ -73,7 +75,9 @@ def build_plan(job: Job, template: Template, page_ids: Sequence[str],
             "file": batch_names.get(parse_page_id(pid)[0], ""),
             "values": {key: {"text": value.value, "confidence": value.confidence,
                              "flagged": value.flagged}
-                       for key, value in job.page_values.get(pid, {}).items()},
+                       for key, value in ({} if pid in skipped
+                                          else job.page_values.get(pid, {})).items()},
+            **({"skipped": True} if pid in skipped else {}),
         } for pid in plan_pages],
         "groups": [],
     }
@@ -83,7 +87,7 @@ def build_plan(job: Job, template: Template, page_ids: Sequence[str],
         firm = firms.setdefault(("firm", group.firm) if group.firm is not None
                                 else ("document", number), len(firms) + 1)
         votes = vote(template, [job.page_values[p] for p in group.page_ids
-                                if p in job.page_values])
+                                if p in job.page_values and p not in skipped])
         by_name = {v.name: votes[v.key].value for v in template.variables if v.key in votes}
         name, _ = build_name(template.filename_pattern, by_name, required)
         plan["groups"].append({
@@ -223,9 +227,10 @@ def _group_marks(job: Job, groups: list[tuple[list[str], dict]]) -> dict[str, Gr
     return marks
 
 
-def _group_values(template: Template, job: Job, pages: list[str],
-                  group: dict) -> dict[str, VariableValue]:
-    votes = vote(template, [job.page_values[p] for p in pages if p in job.page_values])
+def _group_values(template: Template, job: Job, pages: list[str], group: dict,
+                  skipped: frozenset[str] = frozenset()) -> dict[str, VariableValue]:
+    votes = vote(template, [job.page_values[p] for p in pages
+                            if p in job.page_values and p not in skipped])
     values = {}
     for key, item in group.get("values", {}).items():
         if key not in {v.key for v in template.variables}:
@@ -254,11 +259,16 @@ def apply_plan(job: Job, template: Template, plan: dict, lists=None) -> ApplyRes
     groups = _checked_groups(job, template, plan, lists)
     marks = _group_marks(job, groups)
     try:
-        values = {tuple(pages): _group_values(template, job, pages, group)
+        # pages the fast split left unread: any values they hold are from an earlier read
+        skipped = frozenset(page["page"] for page in plan["pages"] if page.get("skipped"))
+        values = {tuple(pages): _group_values(template, job, pages, group, skipped)
                   for pages, group in groups}
     except (KeyError, TypeError, AttributeError) as error:
         raise PlanError("Plan dosyası bozuk veya eksik.") from error
     plan_pages = [p for pages, _ in groups for p in pages]
+    for pid in skipped:  # an earlier read's values (left unread now) must not vote later on
+        job.page_values.pop(pid, None)
+        job.page_value_sources.pop(pid, None)
     job.apply_template(plan_pages, template.id)
     job.set_group_marks(plan_pages, marks)
     edited = 0

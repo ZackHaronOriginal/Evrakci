@@ -16,8 +16,9 @@ import pypdfium2 as pdfium
 from PIL import Image
 
 from evrakci.pipeline.cuts import Document, compute_documents, cut_kinds
+from evrakci.pipeline.fastsplit import SplitOptions, split_runs
 from evrakci.pipeline.firms import PageKeys, RoleValue, link_firms, place
-from evrakci.pipeline.job import STAFF_REASONS, GroupMark, Job
+from evrakci.pipeline.job import STAFF_REASONS, GroupMark, Job, parse_page_id
 from evrakci.pipeline.ocr.engine import EngineUnavailable, OcrEngine
 from evrakci.pipeline.templates.keys import compare_key, distance
 from evrakci.pipeline.templates.model import Template, template_revision
@@ -37,6 +38,7 @@ __all__ = [
     "failed_text",
     "propose_groups",
     "read_pages",
+    "read_runs",
     "vote",
 ]
 
@@ -45,6 +47,7 @@ __all__ = [
 class ReadResult:
     read: int  # pages read now
     failed: dict[str, str]  # page id -> why it could not be read (it is retried by the next run)
+    skipped: frozenset[str] = frozenset()  # left unread by the fast split (inside one run)
 
 
 def _unreadable(template: Template, problem: str) -> dict[str, VariableValue]:
@@ -92,6 +95,87 @@ def read_pages(
         if progress is not None:
             progress(number, total)
     return ReadResult(read, failed)
+
+
+class _Stopped(Exception):
+    pass
+
+
+def _run_key(job: Job, template: Template, pid: str) -> tuple[tuple[str, str], ...] | None:
+    """The page's trusted group-key values as (variable, comparison key) pairs, or None when it
+    has none: a doubtful key never decides that two pages are one run."""
+    keys = {v.key for v in template.group_keys()}
+    found = tuple(sorted(
+        (value.variable, ck) for value in _role_values(job, template, pid)
+        if value.variable in keys and not value.flagged and value.fits
+        and value.confidence >= template.min_confidence
+        and (ck := compare_key(value.text, template.equivalents))))
+    return found or None
+
+
+def _same_run(_template: Template):
+    """Two run keys close a gap only when every shared key is the same comparison key. The
+    template's tolerance is left to the grouping: a near key (OCR noise, or another firm with
+    a near number) is read around instead, so firm linking sees it as a full read would."""
+    def same(a: tuple[tuple[str, str], ...], b: tuple[tuple[str, str], ...]) -> bool:
+        left, right = dict(a), dict(b)
+        shared = left.keys() & right.keys()
+        return bool(shared) and all(left[var] == right[var] for var in shared)
+    return same
+
+
+def read_runs(
+    job: Job,
+    template: Template,
+    page_ids: Sequence[str],
+    page_image: Callable[[str], Image.Image],
+    engine: OcrEngine,
+    options: SplitOptions | None = None,
+    progress: Callable[[int, int], None] | None = None,
+    should_stop: Callable[[], bool] | None = None,
+    lists=None,
+) -> ReadResult:
+    """`read_pages` for "Değere göre böl": with `options.fast` on (and group keys to compare),
+    only the pages the fast split needs are read (`pipeline.fastsplit`), searched within each
+    stretch between existing hard boundaries; the others are returned as `skipped`. Off, every
+    page is read, as `read_pages` does. `progress` gets (pages read, pages in the range)."""
+    if options is None or not options.fast or not template.group_keys():
+        return read_pages(job, template, page_ids, page_image, engine, progress,
+                          should_stop, lists)
+    source = (template.id, template_revision(template, lists))
+    total, done = len(page_ids), 0
+    read = 0
+    failed: dict[str, str] = {}
+    probed: set[str] = set()
+    same = _same_run(template)
+    segments = _segments(job, page_ids)
+    try:
+        for _start, pages in segments:
+            def key_at(i: int, pages=pages):
+                nonlocal done, read
+                if should_stop is not None and should_stop():
+                    raise _Stopped
+                pid = pages[i]
+                result = read_pages(job, template, [pid], page_image, engine, lists=lists)
+                read += result.read
+                failed.update(result.failed)
+                probed.add(pid)
+                done += 1
+                if progress is not None:
+                    progress(done, total)
+                return None if pid in result.failed else _run_key(job, template, pid)
+
+            # a new scanned file is a likely place for a cut (a hint: it never makes one)
+            files = [parse_page_id(pid)[0] for pid in pages]
+            hints = [1.0 if i and files[i] != files[i - 1] else 0.0 for i in range(len(pages))]
+            split_runs(len(pages), key_at, same, options, hints)
+    except _Stopped:
+        return ReadResult(read, failed)
+    if progress is not None:
+        progress(total, total)
+    skipped = frozenset(pid for _start, pages in segments for pid in pages
+                        if pid not in probed and job.page_value_sources.get(pid) != source)
+    return ReadResult(read, failed, skipped)
 
 
 def failed_text(job: Job, failed: Mapping[str, str]) -> str:
@@ -193,10 +277,14 @@ def _segments(job: Job, page_ids: Sequence[str]) -> list[tuple[str, list[str]]]:
 class _Grouping:
     """Cuts one range into documents by firm (spec 2026-12-17 section 13.1)."""
 
-    def __init__(self, job: Job, template: Template, segments) -> None:
+    def __init__(self, job: Job, template: Template, segments,
+                 skipped: frozenset[str] = frozenset()) -> None:
         self.job, self.template = job, template
+        self.skipped = skipped
         pids = [pid for _, pages in segments for pid in pages]
-        self.links = link_firms([PageKeys(pid, _role_values(job, template, pid)) for pid in pids],
+        self.links = link_firms([PageKeys(pid, () if pid in skipped
+                                          else _role_values(job, template, pid))
+                                 for pid in pids],
                                 template.group_tolerance, template.equivalents,
                                 template.min_confidence)
         self.trusted = self.links.trusted
@@ -277,6 +365,8 @@ class _Grouping:
             unread = pid in links.loose_keys or not self.trusted[pid]
             if pid in marks:
                 pass  # a cut mark
+            elif pid in self.skipped:
+                pass  # not read by the fast split: it lies inside the run, nothing to say
             elif pid in links.conflicts:
                 marks[pid] = GroupMark("karisik", links.conflicts[pid], False)
             elif pid in unplaced or (pid != first and unread):
@@ -286,12 +376,14 @@ class _Grouping:
             run.count(self.trusted[pid])
 
 
-def propose_groups(job: Job, template: Template, page_ids: Sequence[str]) -> list[Group]:
+def propose_groups(job: Job, template: Template, page_ids: Sequence[str],
+                   skipped: frozenset[str] = frozenset()) -> list[Group]:
     """Group the pages by firm along the creation order (spec 2026-12-17 section 13.1).
     Existing document starts inside the range are hard boundaries; nothing is read here (see
-    `read_pages`). Groups are numbered by firm in order of first appearance."""
+    `read_pages`). Groups are numbered by firm in order of first appearance. `skipped` pages
+    (left unread by the fast split) count as having no values and get no mark."""
     segments = _segments(job, page_ids)
-    grouping = _Grouping(job, template, segments)
+    grouping = _Grouping(job, template, segments, frozenset(skipped))
     built = [item for start, pages in segments for item in grouping.segment(start, pages)]
     numbers: dict[int, int] = {}
     groups = []

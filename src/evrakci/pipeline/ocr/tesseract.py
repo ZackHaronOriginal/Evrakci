@@ -20,6 +20,7 @@ from PIL import Image
 from evrakci.pipeline.ocr.engine import EngineUnavailable, Reading, Word, nfc, reading_from_words
 from evrakci.pipeline.ocr.models import app_dir, data_dir
 from evrakci.pipeline.ocr.preprocess import OCR_BORDER, fit_for_ocr
+from evrakci.pipeline.render import OVERSAMPLED
 
 
 @dataclass(frozen=True)
@@ -432,18 +433,38 @@ class TesseractEngine:
         return words
 
     def read_page(self, image: Image.Image) -> list[Word]:
-        return self._run(image, psm=3)
+        return self._read_words(image, psm=3)
+
+    def _read_words(self, image: Image.Image, psm: int) -> list[Word]:
+        """Words read at the scan's own size, with boxes on `image`."""
+        small = at_scan_size(image)
+        if small is image:
+            return self._run(image, psm)
+        sx, sy = image.width / small.width, image.height / small.height
+        return [Word(w.text, (round(w.box[0] * sx), round(w.box[1] * sy),
+                              round(w.box[2] * sx), round(w.box[3] * sy)), w.confidence)
+                for w in self._run(small, psm)]
 
     def read_region(self, image: Image.Image) -> Reading:
         # Only text comes back, so scaling the crop needs no box mapping.
-        fitted = fit_for_ocr(image)
+        fitted = fit_for_ocr(at_scan_size(image))
         words = self._run(fitted, psm=6)
         return reading_from_words(drop_cut_fragments(words, fitted.size, OCR_BORDER))
 
     def read_block(self, image: Image.Image) -> list[Word]:
         """Words of a small image read as one block of text (as `read_region` reads it), with
         their boxes: used for a line the whole-page reading garbled."""
-        return self._run(image, psm=6)
+        return self._read_words(image, psm=6)
+
+
+def at_scan_size(image: Image.Image) -> Image.Image:
+    """An oversampled render (see render.OVERSAMPLED) brought back to the scan's own pixels:
+    text three times too large reads worse and slower. Other images are returned as they are."""
+    factor = image.info.get(OVERSAMPLED)
+    if not factor or factor <= 1:
+        return image
+    size = (max(1, round(image.width / factor)), max(1, round(image.height / factor)))
+    return image.resize(size, Image.Resampling.LANCZOS)
 
 
 CUT_CONFIDENCE = 0.7  # the default template minimum: a sliver under it would hide the value

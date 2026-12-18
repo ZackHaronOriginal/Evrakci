@@ -11,6 +11,45 @@ from evrakci.pipeline.pdfium_lock import PDFIUM_LOCK
 
 DPI = 300
 
+# Set in a rendered page's `info` when the page is one scanned image whose resolution tag is
+# wrong: how many times larger than the scan's own pixels the page was rendered. OCR reads
+# such pages at the scan's size (see TesseractEngine); crops keep the mark.
+OVERSAMPLED = "evrakci_oversampled"
+_LONGEST_PAGE_MM = 500  # A3 is 420 mm long; a document page longer than this has a wrong tag
+_SCAN_COVER = 0.8  # the image covers at least this share of the page
+_MIN_OVERSAMPLE = 1.2
+
+
+def _oversample(page: pdfium.PdfPage, dpi: int) -> float | None:
+    """How much `dpi` oversamples the page's scan image, when the page size is impossible.
+
+    Phone and copier scans often store a 300 dpi image tagged 96 dpi; the page then claims to
+    be about 656 mm long and renders its text three times too large for OCR."""
+    width, height = page.get_size()
+    if max(width, height) / 72 * 25.4 <= _LONGEST_PAGE_MM:
+        return None
+    best = None
+    for item in page.get_objects():
+        if item.type != pdfium.raw.FPDF_PAGEOBJ_IMAGE:
+            continue
+        left, bottom, right, top = item.get_bounds()
+        if (right - left) * (top - bottom) < _SCAN_COVER * width * height:
+            continue
+        native = max(item.get_px_size()) / (max(right - left, top - bottom) / 72)
+        if native > 0 and (best is None or native > best):
+            best = native
+    if best is None or dpi / best < _MIN_OVERSAMPLE:
+        return None
+    return dpi / best
+
+
+def _render(page: pdfium.PdfPage, dpi: int) -> Image.Image:
+    image = page.render(scale=dpi / 72, grayscale=True).to_pil().convert("L")
+    factor = _oversample(page, dpi)
+    if factor is not None:
+        image.info[OVERSAMPLED] = factor
+    return image
+
 
 def render_page(batch_file: Path, index: int, rotation: int = 0, dpi: int = DPI) -> Image.Image:
     """The page as displayed (its own /Rotate applied), turned `rotation` degrees clockwise."""
@@ -19,7 +58,7 @@ def render_page(batch_file: Path, index: int, rotation: int = 0, dpi: int = DPI)
         try:
             page = pdf[index]
             try:
-                image = page.render(scale=dpi / 72, grayscale=True).to_pil().convert("L")
+                image = _render(page, dpi)
             finally:
                 page.close()
         finally:
@@ -49,7 +88,7 @@ class PageRenderer:
         with PDFIUM_LOCK:
             page = self._pdf[index]
             try:
-                image = page.render(scale=dpi / 72, grayscale=True).to_pil().convert("L")
+                image = _render(page, dpi)
             finally:
                 page.close()
         if rotation % 360:

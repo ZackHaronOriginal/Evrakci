@@ -349,3 +349,28 @@ def test_cut_fragments_go_only_when_a_whole_word_is_left():
     words = [clipped, inside, sure_below, tight_left]
     assert drop_cut_fragments(words, size) == [inside, sure_below, tight_left]
     assert drop_cut_fragments([clipped], size) == [clipped]  # nothing whole: keep what there is
+
+
+@needs_tesseract
+def test_oversampled_pages_are_read_at_scan_resolution_with_page_boxes():
+    from evrakci.pipeline.render import OVERSAMPLED
+
+    sizes = []
+
+    class Recording(TesseractEngine):
+        def _run(self, image, psm):
+            sizes.append(image.size)
+            return super()._run(image, psm)
+
+    line = render_line("Kayıt 2026", 40)
+    big = line.resize((line.width * 3, line.height * 3), Image.Resampling.BICUBIC)
+    plain = TesseractEngine().read_page(big)
+    big.info[OVERSAMPLED] = 3.0
+    engine = Recording()
+    words = engine.read_page(big)
+    assert sizes == [line.size]  # read at the scan's own size
+    assert [w.text for w in words] == ["Kayıt", "2026"]
+    for word, same in zip(words, plain, strict=True):  # boxes are on the rendered page
+        assert all(abs(a - b) <= 9 for a, b in zip(word.box, same.box, strict=True))
+    assert engine.read_region(big).text == "Kayıt 2026"
+    assert sizes[1][1] < big.height  # the box read too

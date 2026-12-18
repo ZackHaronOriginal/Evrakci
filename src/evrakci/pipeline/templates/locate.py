@@ -121,6 +121,23 @@ def small_text_bands(gray: Image.Image, area: Box, dpi: int = DPI) -> list[Box]:
     return bands[:MAX_BANDS]
 
 
+TILE_ROWS, TILE_COLS = 8, 2  # a poorly read page is read again in this grid of tiles
+
+
+def page_tiles(area: Box, page_size: tuple[int, int]) -> list[Box]:
+    """Overlapping tiles over `area`, each an eighth of the page tall and half of it wide
+    (a quarter more on every side), top to bottom. Whole-page OCR loses most of a faint
+    printout of a screen (dithered grey, small bold text) that it reads in pieces."""
+    tall, wide = page_size[1] // TILE_ROWS, page_size[0] // TILE_COLS
+    tiles = []
+    for top in range(area[1], area[3], tall):
+        for left in range(area[0], area[2], wide):
+            tiles.append((max(area[0], left - wide // 4), max(area[1], top - tall // 4),
+                          min(area[2], left + wide + wide // 4),
+                          min(area[3], top + tall + tall // 4)))
+    return tiles
+
+
 @dataclass(frozen=True)
 class Line:
     words: tuple[Word, ...]  # left to right

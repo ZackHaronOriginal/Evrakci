@@ -460,6 +460,35 @@ def test_normal_sized_lines_are_not_read_again():
     assert engine.band_calls == [] and value.flagged
 
 
+def unsure(text, x, y, width=200):
+    return Word(text, (x, y, x + width, y + 40), 0.3)
+
+
+def test_poorly_read_page_is_read_again_in_tiles():
+    # a faint printout of a screen: the page reading is mostly unsure, the label is missing
+    img = Image.new("L", A4, 255)
+    ImageDraw.Draw(img).rectangle((120, 900, 2360, 960), fill=0)  # normal text: no band
+    engine = SmallTextEngine([Word("Firma", (120, 900, 200, 940), 0.9),
+                              Word("Unvanı:", (210, 900, 330, 940), 0.9)],
+                             page_words=[unsure("Frma", 120, 900), unsure("xx", 400, 1500)])
+    found = []
+    t = label_template("Firma Unvanı:")
+    value = read_document(t, 1, lambda _i: img, engine,
+                          on_label=found.append)[t.variables[0].key]
+    assert engine.band_calls and not value.flagged
+    (finding,) = found
+    assert finding.label[0] == 120 and finding.label[1] == 900  # in page pixels
+
+
+def test_well_read_page_is_not_read_in_tiles():
+    img = Image.new("L", A4, 255)
+    ImageDraw.Draw(img).rectangle((120, 900, 2360, 960), fill=0)
+    engine = SmallTextEngine([Word("Şube", (120, 900, 200, 940), 0.9)],
+                             page_words=[w("Sözleşme", 120, 900), w("madde", 400, 1500)])
+    value = read_by_name(label_template("Şube"), 1, lambda _i: img, engine)["Ünvan"]
+    assert engine.band_calls == [] and value.flagged
+
+
 @needs_tesseract
 def test_real_tesseract_finds_a_small_condensed_label():
     from PIL import ImageFilter, ImageFont

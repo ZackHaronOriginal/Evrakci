@@ -24,6 +24,7 @@ from evrakci.pipeline.templates.locate import (
     Line,
     find_label,
     label_places,
+    page_tiles,
     small_text_bands,
     strip_region,
     text_lines,
@@ -95,6 +96,18 @@ def _band_words(engine: OcrEngine, page: Image.Image, band: Box) -> list[Word]:
     x, y = band[0], band[1]
     return [Word(w.text, (w.box[0] + x, w.box[1] + y, w.box[2] + x, w.box[3] + y),
                  w.confidence) for w in read(page.crop(band))]
+
+
+POOR_READ_SHARE = 0.5  # a page whose words are mostly unsure was read poorly
+SURE_WORD = 0.6
+
+
+def poorly_read(lines: list[Line]) -> bool:
+    """Most of the page's words are unsure (a faint printout of a screen). A page with no
+    words at all is blank, not poorly read."""
+    words = [w for line in lines for w in line.words]
+    sure = sum(w.confidence >= SURE_WORD for w in words)
+    return bool(words) and sure < POOR_READ_SHARE * len(words)
 
 
 def _other_labels(section: Section, template: Template) -> list[str]:
@@ -234,7 +247,10 @@ def read_document(
         def lines_in(search: Box) -> Iterator[list[Line]]:
             if index not in grays:
                 grays[index] = page.convert("L")
-            for band in small_text_bands(grays[index], search):
+            bands = small_text_bands(grays[index], search)
+            if poorly_read(lines_of(index, page)):
+                bands += page_tiles(search, page.size)
+            for band in bands:
                 if (index, band) not in band_lines:
                     band_lines[index, band] = text_lines(_band_words(engine, page, band))
                 yield band_lines[index, band]

@@ -61,10 +61,11 @@ read**.
 
 ### Guards
 
-- **Max span ("En uzun boşluk", default 10 pages).** Pages are left unread only between two
-  read pages of the same key at most this many pages apart. A probe never jumps further.
-  This bounds the one thing a search can miss: another firm's pages wholly inside such a gap
-  (firm X, Y, X: "tekrar"). With max span 1 the search reads every page, as a full read.
+- **Max span ("Okunmadan geçilecek en çok sayfa", default 5).** At most this many pages in a
+  row are left unread, and only between two read pages of the same key; a probe never jumps
+  further. This bounds the one thing a search can miss: another firm's document wholly inside
+  such a gap (firm X, Y, X: "tekrar"). A hidden document longer than the span is always found;
+  one of at most that many pages may not be. 0 reads every page, as a full read.
 - **Key-less pages.** A probe on a page without a usable key (cover, blank, unreadable,
   flagged or low confidence) reads up to `lookahead` (default 3) next pages for one with a key.
   The same key there closes the gap; otherwise the binary search finds the first page that is
@@ -86,7 +87,7 @@ read**.
 | Setting | Where | Default |
 |---|---|---|
 | Hızlı bölme on/off | Değere göre böl, `evrakci is plan-olustur --hizli` | off |
-| En uzun boşluk (max span) | dialog, `--en-uzun-bosluk N` | 10 |
+| Okunmadan geçilecek en çok sayfa (max span) | dialog, `--atlama N` | 5 |
 | Anahtarsız sayfada ileri bak (lookahead) | dialog, `--ileri-bak N` | 3 |
 | Dosya başlarına önce bak (hints) | dialog, `--ipucusuz` turns off | on |
 | Uzunluk tahmini (prediction) | dialog, `--tahminsiz` turns off | on |
@@ -101,22 +102,23 @@ size. Tie-breaks: file name (natural), creation time, modification time, size.
 
 ## 4. Measured reads (generated batches, `tests/test_fastsplit.py`, script in the build notes)
 
-| Batch | N | D | Full | Binary per boundary ≈ D log₂N | Lower bound log₂C(N−1,D−1) | Fast, span 10 | Fast, span 30 | Fast, no limit |
-|---|---|---|---|---|---|---|---|---|
-| Long (10 docs × 100 p) | 1000 | 10 | 1000 | 91 | 72 | 159 | 126 | 31 |
-| Short (200 docs × 5 p) | 1000 | 200 | 1000 | 1985 | 715 | 403 | 403 | 403 |
-| One-page docs | 1000 | 1000 | 1000 | 9957 | 0 | 1000 | 1000 | 1000 |
-| Mixed (1–60 p) | 763 | 60 | 763 | 566 | 296 | 290 | 281 | 274 |
-| Alike-ish (2–12 p) | 1041 | 150 | 1041 | 1495 | 612 | 626 | 621 | 621 |
+| Batch | N | D | Full | Binary per boundary ≈ D log₂N | Lower bound log₂C(N−1,D−1) | Fast, span 5 | Fast, span 10 | Fast, span 30 | Fast, no limit |
+|---|---|---|---|---|---|---|---|---|---|
+| Long (10 docs × 100 p) | 1000 | 10 | 1000 | 91 | 72 | 210 | 149 | 126 | 31 |
+| Short (200 docs × 5 p) | 1000 | 200 | 1000 | 1985 | 715 | 403 | 403 | 403 | 403 |
+| One-page docs | 1000 | 1000 | 1000 | 9957 | 0 | 1000 | 1000 | 1000 | 1000 |
+| Mixed (1–60 p) | 763 | 60 | 763 | 566 | 296 | 306 | 283 | 285 | 274 |
+| Alike-ish (2–12 p) | 1041 | 150 | 1041 | 1495 | 612 | 659 | 621 | 621 | 621 |
 
 Reading the table: with regular lengths prediction beats the general lower bound (that bound
-assumes nothing about lengths). The max span costs reads on long runs (159 against 31): that
+assumes nothing about lengths). The max span costs reads on long runs (210 at span 5 against 31 unbounded): that
 is the price of bounding the "tekrar" risk, and it is the knob to turn. One-page documents
 cannot be split with fewer reads than pages: every page is its own run.
 
 ## 5. Risks and what to check
 
-- A firm's pages wholly inside a closed gap are not seen (bounded by the max span). Keep the
-  span at about the longest document; use the full read for batches known to interleave.
+- A firm's document of at most "max span" pages lying wholly inside a closed gap is not seen.
+  Raise the span for speed on batches that never interleave; lower it (0 = full read) for
+  batches where one firm's short document can sit between two of another firm's pages.
 - Ünvan votes come from fewer pages, so a document's voted name has less support.
 - The pages not read carry no values; the plan lists them as `"skipped": true`.

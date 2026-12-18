@@ -37,7 +37,7 @@ def check_safe(keys, result, span):
     for low, high in zip(read, read[1:], strict=False):
         if high - low > 1:
             assert keys[low] is not None and keys[low] == keys[high], (low, high)
-            assert high - low <= span
+            assert high - low - 1 <= span  # pages left unread in a row
 
 
 def test_long_runs_are_closed_with_few_reads():
@@ -55,10 +55,10 @@ def test_one_page_documents_are_all_found():
     assert len(result.read) == 40  # nothing to skip: every page is its own run
 
 
-def test_tekrar_outside_the_span_is_found():
-    keys = pages(("X", 6), ("Y", 2), ("X", 6))
+def test_tekrar_longer_than_the_span_is_found():
+    keys = pages(("X", 6), ("Y", 5), ("X", 6))
     result = run(keys, max_span=4)
-    assert list(result.cuts) == [6, 8]
+    assert list(result.cuts) == [6, 11]
     check_safe(keys, result, 4)
 
 
@@ -66,7 +66,7 @@ def test_tekrar_within_one_gap_is_the_known_risk_and_the_span_bounds_it():
     keys = pages(("X", 4), ("Y", 1), ("X", 12))
     wide = run(keys, max_span=16)  # 1, 3, 7, 15 read after 0: all X, so page 4 is not read
     assert 4 not in wide.read and list(wide.cuts) == []
-    narrow = run(keys, max_span=1)  # span 1: nothing left unread, as a full read
+    narrow = run(keys, max_span=0)  # span 0: nothing left unread, as a full read
     assert list(narrow.cuts) == [4, 5] and len(narrow.read) == len(keys)
 
 
@@ -125,6 +125,19 @@ def test_hints_can_be_turned_off():
     off = split_runs(len(keys), keys.__getitem__,
                      options=SplitOptions(fast=True, max_span=64, hints=False), hints=hints)
     assert off.read == run(keys, max_span=64).read
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_any_hidden_document_longer_than_the_span_is_found(seed):
+    rng = random.Random(100 + seed)
+    span = rng.choice((1, 2, 4, 6))
+    runs = []
+    for i in range(rng.randint(3, 20)):
+        runs.append((rng.choice(("X", "Y", "Z")) if i % 2 else f"F{i}", rng.randint(span + 1,
+                                                                                    span + 9)))
+    keys = pages(*runs)
+    result = run(keys, max_span=span)
+    assert list(result.cuts) == true_cuts(keys)
 
 
 @pytest.mark.parametrize("seed", range(30))

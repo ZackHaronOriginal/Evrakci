@@ -10,9 +10,10 @@ places (see docs/superpowers/specs/2026-12-18-fast-split-design.md).
 
 Guards, so the search never says less than a full read would:
 
-- **Max span.** Pages are left unread only between two read pages of the same key at most
-  `max_span` pages apart. Another firm's document hidden inside (firm X, Y, X: "tekrar")
-  can only be missed if it lies wholly inside such a gap, so `max_span` bounds the risk.
+- **Max span.** At most `max_span` pages in a row are left unread, and only between two read
+  pages of the same key. Another firm's document hidden inside (firm X, Y, X: "tekrar") can
+  only be missed if it fits wholly inside such a gap: one longer than `max_span` pages is
+  always found. 0 reads every page.
 - **Key-less pages.** A probe on a page without a usable key (a cover page, a blank, an
   unreadable or doubtful key) reads the next pages, up to `lookahead`, for one that has a key.
 - **Prediction.** Documents of a batch tend to be alike, so a run is first probed where it
@@ -32,7 +33,7 @@ from dataclasses import dataclass
 
 __all__ = ["DEFAULT_LOOKAHEAD", "DEFAULT_MAX_SPAN", "SplitOptions", "SplitResult", "split_runs"]
 
-DEFAULT_MAX_SPAN = 10  # pages; about the longest document expected, so a whole doc is read
+DEFAULT_MAX_SPAN = 5  # pages left unread in a row at most; a longer hidden document is found
 DEFAULT_LOOKAHEAD = 3  # pages read after a key-less probe, looking for a key
 HINT_SHARE = 0.25  # hints on more than this share of the pages are ignored
 
@@ -42,14 +43,14 @@ class SplitOptions:
     """The fast split's settings (Değere göre böl, `evrakci is grupla --hizli`)."""
 
     fast: bool = False  # off: every page is read, as before
-    max_span: int = DEFAULT_MAX_SPAN  # at most this many pages apart may close unread pages
+    max_span: int = DEFAULT_MAX_SPAN  # pages left unread in a row at most (0: read all)
     lookahead: int = DEFAULT_LOOKAHEAD  # after a key-less probe, read up to this many more
     hints: bool = True  # probe likely boundaries (a new file starts) first
     predict: bool = True  # first probe where the run would end if as long as the last one
 
     def __post_init__(self) -> None:
-        if self.max_span < 1:
-            raise ValueError("max_span must be at least 1")
+        if self.max_span < 0:
+            raise ValueError("max_span must not be negative")
         if self.lookahead < 0:
             raise ValueError("lookahead must not be negative")
 
@@ -76,12 +77,12 @@ def split_runs(
     (bigger: likelier); used only when `options.hints` is on.
 
     Every page left unread lies between two read pages that have the same key and are at most
-    `options.max_span` pages apart; every page with no usable key that was probed is read.
+    `options.max_span` + 1 pages apart; every page with no usable key that was probed is read.
     """
     same = same or (lambda a, b: a == b)
     options = options or SplitOptions(fast=True)
     known: dict[int, Key] = {}
-    span, ahead = options.max_span, options.lookahead
+    span, ahead = options.max_span + 1, options.lookahead  # span: the furthest probe step
     weight = hints if (hints is not None and options.hints) else None
     if weight is not None and sum(1 for w in weight if w > 0) > count * HINT_SHARE:
         weight = None  # a hint on most pages (one file per page) tells nothing

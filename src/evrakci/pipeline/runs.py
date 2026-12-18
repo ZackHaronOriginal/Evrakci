@@ -418,7 +418,7 @@ class _Grouping:
         for i, run in enumerate(runs):
             if i:
                 run.start = self._cut(runs, i, firm_of, marks)
-            self._page_marks(run, pages[0], placement.unplaced, marks)
+            self._page_marks(run, pages[0], placement.unplaced, firm_of, marks)
             if run.firm is not None:
                 self.seen.setdefault(run.firm, []).append(run.pids[0])
         for pid in pages:
@@ -461,8 +461,10 @@ class _Grouping:
         return reason
 
     def _page_marks(self, run: _Run, first: str, unplaced: frozenset[str],
-                    marks: dict[str, GroupMark]) -> None:
-        """The marks of the run's pages that carry no cut mark, and the run's values."""
+                    firm_of: Mapping[str, int | None], marks: dict[str, GroupMark]) -> None:
+        """The marks of the run's pages that carry no cut mark, and the run's values. A page
+        with no usable key is marked only when its firm is a guess: the range rule placed it
+        nowhere (it lies after one firm's last key, before the next firm's first)."""
         links = self.links
         for pid in run.pids:
             unread = pid in links.loose_keys or not self.trusted[pid]
@@ -472,7 +474,7 @@ class _Grouping:
                 pass  # not read by the fast split: it lies inside the run, nothing to say
             elif pid in links.conflicts:
                 marks[pid] = GroupMark("karisik", links.conflicts[pid], False)
-            elif pid in unplaced or (pid != first and unread):
+            elif pid in unplaced or (pid != first and unread and firm_of[pid] is None):
                 marks[pid] = GroupMark("okunamadi", "", False)
             elif benzer := run.differences(self.keys(pid), self.names):
                 marks[pid] = GroupMark("benzer", benzer, False)

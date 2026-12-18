@@ -113,14 +113,14 @@ def test_unreadable_page_stays_with_okunamadi():
     assert not groups[0].marks["a/3"].cut
 
 
-def test_flagged_value_counts_as_unreadable():
+def test_flagged_value_between_two_pages_of_its_firm_is_no_guess():
     template = make_template()
     job = job_with(["AAA", "AAA", "AAA"], template)
     key = template.group_keys()[0].key
     job.page_values["a/1"][key] = val("AAX", flagged=True)
     groups = groups_of(job, template)
     assert shape(groups) == [["0", "1", "2"]]
-    assert groups[0].marks["a/1"].reason == "okunamadi"
+    assert "a/1" not in groups[0].marks
 
 
 def test_single_trusted_other_key_is_cut_around_and_flagged_karisik():

@@ -270,9 +270,7 @@ def test_sandwich_one_document_whatever_lies_between():
     pages = [A, None, {YENI: "ALFA LTD"}, misread, A]
     groups = groups_of(job_with(template, pages), template)
     assert shape(groups) == [[0, 1, 2, 3, 4]]
-    marks = groups[0].marks
-    assert marks["a/1"] == marks["a/3"] == GroupMark("okunamadi", "", False)
-    assert "a/2" not in marks
+    assert groups[0].marks == {}  # between two pages of one firm: nothing is a guess
 
 
 def test_sandwich_over_a_flagged_reading_of_another_firm():
@@ -280,7 +278,7 @@ def test_sandwich_over_a_flagged_reading_of_another_firm():
     pages = [A, {SICIL: val("2222", 0.4, flagged=True)}, A]
     groups = groups_of(job_with(template, pages), template)
     assert shape(groups) == [[0, 1, 2]]
-    assert groups[0].marks["a/1"].reason == "okunamadi"
+    assert groups[0].marks == {}
 
 
 def test_trusted_key_of_another_firm_between_is_cut_around_both_karisik():
@@ -301,6 +299,14 @@ def test_a_firm_again_after_another_firms_document_is_tekrar():
     assert groups[2].marks["a/5"] == GroupMark("tekrar", "Bu firma daha önce de geçti: s. 1",
                                                True)
     assert [g.firm for g in groups] == [1, 2, 1]
+
+
+def test_only_pages_whose_firm_is_a_guess_are_marked():
+    template = make_template()
+    groups = groups_of(job_with(template, [A, None, None, A, None, None, B, None]), template)
+    assert shape(groups) == [[0, 1, 2, 3, 4, 5], [6, 7]]
+    marked = sorted(pid for g in groups for pid, m in g.marks.items() if m.reason == "okunamadi")
+    assert marked == ["a/4", "a/5", "a/7"]  # after A's last key, and after B's
 
 
 def test_page_with_nothing_stays_with_the_previous_document():

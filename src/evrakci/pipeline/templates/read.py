@@ -47,7 +47,7 @@ def _page_index(section: Section, page_count: int) -> int | None:
     return index if 0 <= index < page_count else None
 
 
-LEADING_DEBRIS = ":-. |_—–'‘’\""  # layout left over from the label, not field values
+LEADING_DEBRIS = ":-. |_—–'‘’\"!"  # layout left over from the label, not field values
 # a stray colon, a table border or the end of an underline after a value (not ".": "A.Ş.")
 TRAILING_DEBRIS = ": |_—–-"
 REPEATED = "Etiket birden çok yerde bulundu"

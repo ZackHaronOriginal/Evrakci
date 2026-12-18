@@ -634,7 +634,7 @@ def test_an_eski_unvan_line_is_not_read_as_the_plain_unvan():
 
 
 @pytest.mark.parametrize("read", ["| 0123456789012345", "0123456789012345 —-",
-                                  "_0123456789012345_"])
+                                  "_0123456789012345_", "! 0123456789012345"])
 def test_table_borders_and_underline_ends_are_dropped_around_a_value(read):
     engine = LabelEngine([w("Mersis", 300, 400, 150), w("No", 460, 400, 60)], (read, 0.9))
     t = label_template("Mersis No")

@@ -26,6 +26,7 @@ STRIP_ROW_INK = 0.05  # a row belongs to the text line when this share of its wi
 STRIP_PAD_PX = 2
 
 
+PUNCTUATION_SHARE = 0.4  # an ink run narrower than this share of the label's height is a mark
 MIN_RIGHT_MM = 2.0  # the shortest Sağında range, so the range is never empty
 
 
@@ -270,15 +271,21 @@ def _ink(gray: Image.Image, box: Box) -> np.ndarray:
     return np.asarray(gray.convert("L").crop(box)) < INK_LEVEL
 
 
-def _first_wide_gap(columns: np.ndarray, gap_px: int) -> int | None:
+def _first_wide_gap(columns: np.ndarray, gap_px: int, min_ink_px: int = 1) -> int | None:
     """Index where the first run of blank columns wider than `gap_px` begins, after ink was
-    seen; None when there is no such run."""
-    seen, run_start = False, 0
+    seen; None when there is no such run. Ink counts as seen once a run of inked columns is
+    at least `min_ink_px` wide: a colon or a speck after the label does not start the rule."""
+    seen, run_start, ink_run = False, 0, 0
     for x, inked in enumerate(columns):
         if inked:
-            seen, run_start = True, x + 1
-        elif seen and x - run_start + 1 > gap_px:
-            return run_start
+            ink_run += 1
+            run_start = x + 1
+            if ink_run >= min_ink_px:
+                seen = True
+        else:
+            ink_run = 0
+            if seen and x - run_start + 1 > gap_px:
+                return run_start
     return None
 
 
@@ -302,7 +309,8 @@ def value_region(
                  label[2] + _mm(rx1, dpi), label[1] + _mm(ry1, dpi)), page_size)
     if box is None or gray is None or rx0 < 0:
         return box
-    cut = _first_wide_gap(_ink(gray, box).any(axis=0), _mm(anchor.gap_mm, dpi))
+    cut = _first_wide_gap(_ink(gray, box).any(axis=0), _mm(anchor.gap_mm, dpi),
+                          round(PUNCTUATION_SHARE * match.line_height))
     return box if cut is None else (box[0], box[1], box[0] + cut, box[3])
 
 
@@ -339,6 +347,7 @@ def strip_region(gray: Image.Image, match: LabelMatch, region: Box, gap_px: int)
     first, last = _line_rows(rows, (label[1] + label[3]) // 2 - band[1], ink.shape[0])
     top = max(0, band[1] + first - STRIP_PAD_PX)
     bottom = min(gray.size[1], band[1] + last + STRIP_PAD_PX)
-    cut = _first_wide_gap(ink[first:last].any(axis=0), gap_px)
+    cut = _first_wide_gap(ink[first:last].any(axis=0), gap_px,
+                          round(PUNCTUATION_SHARE * match.line_height))
     end = region[2] if cut is None else min(region[2], band[0] + cut + STRIP_PAD_PX)
     return region[0], top, end, bottom

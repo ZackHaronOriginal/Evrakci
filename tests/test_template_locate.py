@@ -263,3 +263,14 @@ def test_small_text_bands_keep_only_small_lines_cut_to_their_ink():
     assert small_text_bands(img, (0, 1000, 2480, 3508)) == []  # outside the area
     inside = small_text_bands(img, (500, 0, 1000, 3508))
     assert inside == [(500, 894, 1000, 927)]  # clipped to the area (the accent is outside)
+
+
+def test_a_colon_after_the_label_does_not_end_the_value_at_the_gap_behind_it():
+    img, d = page()
+    d.rectangle((640, 414, 650, 426), fill=0)  # ":" just after the label
+    d.rectangle((800, 410, 1100, 430), fill=0)  # the value, 150 px (12.7 mm) further on
+    m = match_at((300, 400, 600, 440))
+    region = value_region(m, anchor((1.0, -1.0, 80.0, 6.0)), img.size, DPI, img)
+    assert region[2] > 1100
+    box = strip_region(img, m, region, round(8 / 25.4 * DPI))
+    assert box[2] > 1100

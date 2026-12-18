@@ -50,6 +50,12 @@ class FakeEngine:
 
 @pytest.fixture
 def screen(qtbot, tmp_path):
+    widget = _make_screen(tmp_path)
+    qtbot.addWidget(widget)
+    return widget
+
+
+def _make_screen(tmp_path):
     pdf = make_pdf(tmp_path / "b1.pdf", [text_page("A"), text_page("B"), text_page("C")])
     store = JobStore(tmp_path / "jobs")
     job = job_from_kinds({"b1": "ppp"})
@@ -64,7 +70,6 @@ def screen(qtbot, tmp_path):
     template.add_variable("Sicil_No", required=True)
     templates.save(template)
     widget = SablonScreen(templates, lambda: ctl, engine=FakeEngine)
-    qtbot.addWidget(widget)
     widget.resize(1366, 700)
     widget.open_template(template.id)
     widget.select_variable("Sicil_No")
@@ -427,6 +432,39 @@ def test_try_all_results_after_a_job_switch_are_dropped(qtbot, screen):
     gate.set()
     qtbot.waitUntil(lambda: screen._all_task is None, timeout=15000)
     assert screen.tried_all is False and 3 not in screen.example_values
+
+
+def test_try_all_results_after_the_screen_is_gone_are_dropped(qtbot, tmp_path):
+    """A read that ends after its window was destroyed must not touch the dead widgets."""
+    import threading
+
+    import shiboken6
+
+    screen = _make_screen(tmp_path)  # not given to qtbot: this test destroys it itself
+    gate = threading.Event()
+
+    class Gated:
+        name = "kapili"
+
+        def available(self):
+            return None
+
+        def read_region(self, image):
+            if screen._all_task is not None:
+                gate.wait(10)
+            return Reading("48213", 0.95)
+
+    screen.engine = Gated
+    screen.set_example(1)
+    screen.add_box((10.0, 20.0, 60.0, 30.0))
+    qtbot.waitUntil(lambda: screen._read_task is None, timeout=15000)
+    screen.read_all_examples()
+    task = screen._all_task
+    assert task is not None
+    with qtbot.waitSignal(task.signals.done, timeout=15000):
+        shiboken6.delete(screen)  # the window closed while the reads run
+        gate.set()
+    qtbot.wait(50)  # pytest-qt fails the test on an exception in the event loop
 
 
 def test_level_of_is_the_cores_value_level_with_the_templates_threshold():

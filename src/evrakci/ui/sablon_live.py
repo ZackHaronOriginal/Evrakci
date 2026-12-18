@@ -8,6 +8,7 @@ thread first.
 
 from __future__ import annotations
 
+import shiboken6
 from PySide6.QtCore import QTimer
 
 from evrakci.pipeline.templates.model import template_from_dict, template_to_dict
@@ -144,9 +145,11 @@ class LiveReads:
         key = (self.job_id, self.template.id if self.template is not None else None)
 
         def current(handler):
-            # a result of another job / template than the one now open is dropped
+            # a result of another job / template than the one now open is dropped, and so is
+            # one that ends after the screen was destroyed: a plain function connected here is
+            # not disconnected by Qt when the screen goes, unlike a bound method
             def call(*args):
-                if task is not self._all_task:
+                if not shiboken6.isValid(self) or task is not self._all_task:
                     return
                 if key != (self.job_id, self.template.id if self.template is not None else None):
                     self._all_stopped()

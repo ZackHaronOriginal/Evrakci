@@ -433,7 +433,14 @@ class TesseractEngine:
         return words
 
     def read_page(self, image: Image.Image) -> list[Word]:
-        return self._read_words(image, psm=3)
+        """The page's words. When the layout pass finds almost nothing (a faint printout of a
+        screen, grey on grey, is taken for a picture), the page is read again as sparse text
+        and the reading with more sure words is kept."""
+        words = self._read_words(image, psm=3)
+        if len(words) >= SPARSE_RETRY_WORDS:
+            return words
+        sparse = self._read_words(image, psm=11)
+        return sparse if _sure(sparse) > _sure(words) else words
 
     def _read_words(self, image: Image.Image, psm: int) -> list[Word]:
         """Words read at the scan's own size, with boxes on `image`."""
@@ -465,6 +472,14 @@ def at_scan_size(image: Image.Image) -> Image.Image:
         return image
     size = (max(1, round(image.width / factor)), max(1, round(image.height / factor)))
     return image.resize(size, Image.Resampling.LANCZOS)
+
+
+SPARSE_RETRY_WORDS = 60  # fewer words from the layout pass: read the page as sparse text too
+SURE_WORD = 0.6
+
+
+def _sure(words: list[Word]) -> int:
+    return sum(1 for word in words if word.confidence >= SURE_WORD)
 
 
 CUT_CONFIDENCE = 0.7  # the default template minimum: a sliver under it would hide the value

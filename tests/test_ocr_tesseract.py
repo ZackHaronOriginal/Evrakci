@@ -368,9 +368,35 @@ def test_oversampled_pages_are_read_at_scan_resolution_with_page_boxes():
     big.info[OVERSAMPLED] = 3.0
     engine = Recording()
     words = engine.read_page(big)
-    assert sizes == [line.size]  # read at the scan's own size
+    assert set(sizes) == {line.size}  # read at the scan's own size (a short page twice)
     assert [w.text for w in words] == ["Kayıt", "2026"]
     for word, same in zip(words, plain, strict=True):  # boxes are on the rendered page
         assert all(abs(a - b) <= 9 for a, b in zip(word.box, same.box, strict=True))
     assert engine.read_region(big).text == "Kayıt 2026"
-    assert sizes[1][1] < big.height  # the box read too
+    assert sizes[-1][1] < big.height  # the box read too
+
+
+def test_a_page_the_layout_pass_finds_almost_empty_is_read_as_sparse_text():
+    from evrakci.pipeline.ocr.engine import Word
+
+    calls = []
+
+    class Faint(TesseractEngine):
+        def _run(self, image, psm):
+            calls.append(psm)
+            if psm == 3:
+                return [Word("Tescil", (0, 0, 10, 10), 0.4)]
+            return [Word(t, (0, 0, 10, 10), 0.9) for t in ("Firma", "Unvanı:", "Sicil", "No:")]
+
+    assert [w.text for w in Faint().read_page(Image.new("L", (100, 100), 255))] == [
+        "Firma", "Unvanı:", "Sicil", "No:"]
+    assert calls == [3, 11]
+
+    class Full(TesseractEngine):
+        def _run(self, image, psm):
+            calls.append(psm)
+            return [Word("söz", (0, 0, 10, 10), 0.9)] * 80
+
+    calls.clear()
+    Full().read_page(Image.new("L", (100, 100), 255))
+    assert calls == [3]  # a page read well is read once

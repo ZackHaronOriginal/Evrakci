@@ -202,8 +202,12 @@ def _choose(monkeypatch, folder, label):
                         lambda *a, **k: str(folder))
     seen = {}
 
-    def pick(_parent, _title, _text, items, current, _editable):
-        seen["items"], seen["current"] = list(items), current
+    def pick(_parent, _title, text, items, current, _editable):
+        seen.setdefault("items", list(items))  # the order (the first question)
+        seen.setdefault("current", current)
+        seen.setdefault("questions", []).append(text)
+        if text == "Eşit olanlarda:":  # the tie-break: the default, file name
+            return items[current], True
         return label if label is not None else items[current], True
 
     monkeypatch.setattr(QInputDialog, "getItem", staticmethod(pick))
@@ -226,8 +230,12 @@ def test_folder_add_follows_the_chosen_order(qtbot, tmp_path, monkeypatch, label
     seen = _choose(monkeypatch, folder, label)
     with qtbot.waitSignal(window.yukle.job_opened, timeout=20000):
         window.yukle.choose_folder()
-    assert seen["items"] == ["Oluşturma tarihi", "Değiştirme tarihi", "Dosya adı"]
+    assert seen["items"] == ["Oluşturma tarihi", "Değiştirme tarihi", "Dosya adı",
+                             "PDF içindeki oluşturma tarihi", "Dosya boyutu"]
     assert seen["current"] == 0
+    # a time order asks what decides between equal times; the name order does not
+    assert seen["questions"] == (["Sıralama:"] if label == "Dosya adı"
+                                 else ["Sıralama:", "Eşit olanlarda:"])
     qtbot.waitUntil(lambda: not window.yukle.busy(), timeout=20000)
     assert _names(window.yukle) == expected  # in order, not-PDF files left out
     assert window.yukle.controller.job.name == "taramalar"

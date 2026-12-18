@@ -118,3 +118,79 @@ def test_birthtime_wins_over_ctime_and_mtime(tmp_path, monkeypatch):
     })
     monkeypatch.setattr(inputs, "sys", SimpleNamespace(platform="win32"))
     assert names(sorted_pdfs(tmp_path)) == ["b.pdf", "a.pdf"]
+
+
+def pdf_with_date(folder, name, when=None):
+    from PIL import Image
+
+    path = folder / name
+    Image.new("L", (50, 50), 255).save(path, "PDF")
+    data = path.read_bytes()  # Pillow writes the current time: replace it, same length
+    start = data.find(b"/CreationDate")
+    end = data.find(b")", start) + 1
+    stamp = (b"" if when is None else
+             f"/CreationDate (D:{when.strftime('%Y%m%d%H%M%S')}Z)".encode())
+    assert len(stamp) <= end - start
+    path.write_bytes(data[:start] + stamp.ljust(end - start) + data[end:])
+    return path
+
+
+def test_by_the_date_inside_the_pdf_without_one_last(tmp_path):
+    from datetime import UTC, datetime
+
+    pdf_with_date(tmp_path, "a.pdf", datetime(2026, 12, 3, 9, 0, tzinfo=UTC))
+    pdf_with_date(tmp_path, "b.pdf", datetime(2026, 12, 1, 9, 0, tzinfo=UTC))
+    pdf_with_date(tmp_path, "c.pdf")
+    assert names(sorted_pdfs(tmp_path, "pdf")) == ["b.pdf", "a.pdf", "c.pdf"]
+    assert inputs.pdf_creation_date(tmp_path / "b.pdf") == datetime(
+        2026, 12, 1, 9, 0, tzinfo=UTC).timestamp()
+    assert inputs.pdf_creation_date(tmp_path / "c.pdf") is None
+    (tmp_path / "bozuk.pdf").write_bytes(b"degil")
+    assert inputs.pdf_creation_date(tmp_path / "bozuk.pdf") is None
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("D:20261218093000+03'00'", "2026-12-18T06:30:00+00:00"),
+    ("D:20261218093000Z", "2026-12-18T09:30:00+00:00"),
+    ("D:20261218", "2026-12-18T00:00:00+00:00"),
+    ("D:20261218093000-05'30'", "2026-12-18T15:00:00+00:00"),
+])
+def test_pdf_date_text_is_read_with_its_zone(monkeypatch, tmp_path, text, expected):
+    from datetime import UTC, datetime
+
+    class Doc:
+        def __init__(self, _path):
+            pass
+
+        def get_metadata_dict(self):
+            return {"CreationDate": text}
+
+        def close(self):
+            pass
+
+    import pypdfium2
+
+    monkeypatch.setattr(pypdfium2, "PdfDocument", Doc)
+    got = inputs.pdf_creation_date(tmp_path / "x.pdf")
+    assert datetime.fromtimestamp(got, UTC).isoformat() == expected
+
+
+def test_by_size(tmp_path):
+    for name, size in (("a.pdf", 30), ("b.pdf", 10), ("c.pdf", 20)):
+        (tmp_path / name).write_bytes(b"%" * size)
+    assert names(sorted_pdfs(tmp_path, "boyut")) == ["b.pdf", "c.pdf", "a.pdf"]
+
+
+def test_the_tie_break_is_a_setting(tmp_path):
+    touch(tmp_path, "c.pdf", 1000)
+    touch(tmp_path, "a.pdf", 1000)
+    touch(tmp_path, "b.pdf", 1000)
+    (tmp_path / "c.pdf").write_bytes(b"%PDF" + b"x" * 5)  # the biggest
+    os.utime(tmp_path / "c.pdf", (1000, 1000))
+    (tmp_path / "a.pdf").write_bytes(b"%PDF" + b"x" * 9)
+    os.utime(tmp_path / "a.pdf", (1000, 1000))
+    assert names(sorted_pdfs(tmp_path, "degistirme")) == ["a.pdf", "b.pdf", "c.pdf"]
+    assert names(sorted_pdfs(tmp_path, "degistirme", tie="boyut")) == ["b.pdf", "c.pdf",
+                                                                       "a.pdf"]
+    with pytest.raises(ValueError):
+        sorted_pdfs(tmp_path, "degistirme", tie="renk")

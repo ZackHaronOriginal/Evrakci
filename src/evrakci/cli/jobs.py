@@ -26,7 +26,7 @@ from evrakci.pipeline.exporting import (
     plan_names,
 )
 from evrakci.pipeline.fastsplit import DEFAULT_LOOKAHEAD, DEFAULT_MAX_SPAN, SplitOptions
-from evrakci.pipeline.inputs import ORDERS, sorted_pdfs
+from evrakci.pipeline.inputs import ORDERS, TIES, sorted_pdfs
 from evrakci.pipeline.job import (
     UNCERTAIN_REASONS,
     Job,
@@ -134,7 +134,7 @@ def input_pdfs(args: argparse.Namespace) -> list[Path]:
         return named
     if not args.klasor.is_dir():
         raise UserError(f"Klasör bulunamadı: {args.klasor}")
-    files = sorted_pdfs(args.klasor, args.sirala)
+    files = sorted_pdfs(args.klasor, args.sirala, tie=args.esitlik)
     if not files:
         raise UserError(f"Klasörde PDF yok: {args.klasor}")
     return files
@@ -976,7 +976,11 @@ def add_folder_options(p: argparse.ArgumentParser) -> None:
     p.add_argument("--klasor", type=Path, metavar="KLASOR",
                    help="PDF'ler yerine bir klasördeki bütün PDF'ler (--sirala sırasıyla)")
     p.add_argument("--sirala", choices=ORDERS, default=ORDERS[0],
-                   help="--klasor sırası: olusturma (varsayılan), degistirme, ad")
+                   help="--klasor sırası: olusturma (varsayılan), degistirme, ad, pdf (PDF "
+                        "içindeki oluşturma tarihi), boyut")
+    p.add_argument("--esitlik", choices=TIES, default=TIES[0],
+                   help="sırası eşit dosyalarda: ad (varsayılan, doğal sıra), olusturma, "
+                        "degistirme, boyut")
 
 
 def add_commands(commands: argparse._SubParsersAction) -> None:

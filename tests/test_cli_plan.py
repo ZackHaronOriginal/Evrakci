@@ -293,3 +293,18 @@ def test_plan_olustur_refuses_a_negative_span(tmp_path, capsys):
     job = folder_job(tmp_path, run, last_line)
     assert run("is", "plan-olustur", job, "--sablon", tid, "--cikti",
                str(tmp_path / "p.json"), "--hizli", "--atlama", "-1") == 2
+
+
+def test_olustur_klasor_esitlik_breaks_equal_times(tmp_path, capsys):
+    run, last_line, _ = setup(tmp_path, capsys)
+    scans = tmp_path / "taramalar"
+    scans.mkdir()
+    for name, pages in (("a.pdf", 3), ("b.pdf", 1), ("c.pdf", 2)):
+        make_pdf(scans / name, [text_page(str(n)) for n in range(pages)])
+        os.utime(scans / name, (1000, 1000))  # scanned in the same second
+    assert run("is", "olustur", "İş", "--klasor", str(scans), "--sirala", "degistirme",
+               "--esitlik", "boyut") == 0
+    job = last_line()
+    run("is", "goster", job, "--json")
+    batches = json.loads(capsys.readouterr().out)["job"]["batches"]
+    assert [b["file_name"] for b in batches] == ["b.pdf", "c.pdf", "a.pdf"]

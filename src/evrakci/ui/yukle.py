@@ -76,7 +76,12 @@ HEADER_KEY = "yukle/partiler"
 EMPTY_NAME_TEXT = "İş adı boş olamaz."
 # label, pipeline.inputs.ORDERS value; the first is the default
 SORT_CHOICES = (("Oluşturma tarihi", "olusturma"), ("Değiştirme tarihi", "degistirme"),
-                ("Dosya adı", "ad"))
+                ("Dosya adı", "ad"), ("PDF içindeki oluşturma tarihi", "pdf"),
+                ("Dosya boyutu", "boyut"))
+# what decides between files with an equal order value (pipeline.inputs.TIES); the first is
+# the default
+TIE_CHOICES = (("Dosya adı", "ad"), ("Oluşturma tarihi", "olusturma"),
+               ("Değiştirme tarihi", "degistirme"), ("Dosya boyutu", "boyut"))
 REPORT_EVERY = 0.1  # seconds between redraws of the progress while pages are read
 
 
@@ -640,8 +645,16 @@ class YukleScreen(QWidget):
         if not ok:
             return
         order = dict(SORT_CHOICES)[label]
+        tie = "ad"
+        if order != "ad":  # equal times (a scanner's same second) need a second rule
+            ties = [label for label, _tie in TIE_CHOICES]
+            label, ok = QInputDialog.getItem(self, "Klasör ekle", "Eşit olanlarda:", ties, 0,
+                                             False)
+            if not ok:
+                return
+            tie = dict(TIE_CHOICES).get(label, "ad")
         try:
-            pdfs = sorted_pdfs(Path(folder), order, recursive=True)
+            pdfs = sorted_pdfs(Path(folder), order, recursive=True, tie=tie)
         except OSError:
             self._tell("Klasör okunamadı. Klasörün açık olduğundan emin olup yeniden deneyin.",
                        "kontrol")

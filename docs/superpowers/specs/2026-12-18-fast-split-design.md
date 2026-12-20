@@ -150,3 +150,28 @@ Reads on 286 pages (generated, `tests/test_fastsplit_bisect.py`): 1 firm 2, 2 fi
 3 firms ≤ 19, 20 firms ≤ 100, against 286 for a full read. The accepted risk: a firm hidden
 wholly inside a range whose ends are one firm (X, Y, X) is not read. The step-by-step search
 (section 3) stays available: "Aralık kuralına güven" off in the dialog, `--adim-adim` in the CLI.
+
+## 7. Fewer pages to check: names in the text (2026-12-20)
+
+On the real batch only a few pages carry a readable key, so most pages were marked as a guess.
+
+- **Mentions** (`pipeline/mentions.py`): a firm name read for certain beside a label is looked
+  for in the text of every page read in the same run: at least 20 letters, the first 10 exact,
+  the whole at most 15 % off. A mention only looks a firm up, and counts only when the nearest
+  page placed by a trusted value, before or after, has that firm. The text is not stored.
+  Letters shorten names, so the first words (two or more, 10 letters or more) followed directly
+  by the same legal form count too ("ALFA ÖRNEK LTD.ŞTİ."), unless that fits two different
+  names. A firm's file often starts with such a cover letter, before any page with a key.
+- **A name without a key** whose pages lie among the pages of exactly one firm is that firm (the
+  run is unbroken). Otherwise it joins the one neighbour whose name starts alike, marked
+  `benzer` once; with none, its pages are marked once, on the first.
+- **Numbers of up to 6 digits are compared exactly**, whatever the tolerance: two firms' registry
+  numbers are often one digit apart.
+- **Two keys, one long name** (20 letters or more): one firm, usually a branch with its own
+  registry number. Pages with the other number are marked `benzer`. This changes the older rule
+  that names never join two firms with keys; it still holds for short names and for names that
+  only stand in the text.
+- **A key of another kind** (a bank's tax number on a slip) among one firm's pages makes no firm;
+  the page is marked `benzer`.
+- A label ending in a short word ("Sicil No") needs that word: headings with "Ticaret Sicili"
+  passed for it.

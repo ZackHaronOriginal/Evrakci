@@ -26,8 +26,23 @@ from evrakci.pipeline.fastsplit import (
     bisect_runs,
     split_runs,
 )
-from evrakci.pipeline.firms import PageKeys, RoleValue, link_firms, place, role_key
+from evrakci.pipeline.firms import (
+    PageKeys,
+    Placement,
+    RoleValue,
+    key_limit,
+    link_firms,
+    place,
+    role_key,
+)
 from evrakci.pipeline.job import STAFF_REASONS, GroupMark, Job, parse_page_id
+from evrakci.pipeline.mentions import (
+    MENTIONS,
+    find_names,
+    mention_value,
+    mentioned_names,
+    page_text_key,
+)
 from evrakci.pipeline.ocr.engine import EngineUnavailable, OcrEngine
 from evrakci.pipeline.templates.keys import compare_key, distance
 from evrakci.pipeline.templates.model import Template, template_revision
@@ -67,6 +82,19 @@ def _unreadable(template: Template, problem: str) -> dict[str, VariableValue]:
             for v in template.variables}
 
 
+def _note_mentions(job: Job, template: Template, page_ids: Sequence[str],
+                   texts: Mapping[str, str]) -> None:
+    """Look for the trusted firm names of the pages in the text of the pages read now (the text
+    is not kept, so a later run does not search these pages again)."""
+    known: dict[str, str] = {}
+    for pid in page_ids if texts else ():
+        for value in _role_values(job, template, pid):
+            if value.name and not value.flagged and value.confidence >= template.min_confidence:
+                known.setdefault(compare_key(value.text, template.equivalents), value.text)
+    for pid, names in find_names(texts, known).items():
+        job.page_values[pid] = {**job.page_values[pid], MENTIONS: mention_value(names)}
+
+
 def read_pages(
     job: Job,
     template: Template,
@@ -76,23 +104,32 @@ def read_pages(
     progress: Callable[[int, int], None] | None = None,
     should_stop: Callable[[], bool] | None = None,
     lists=None,
+    texts: dict[str, str] | None = None,
 ) -> ReadResult:
     """Read each page as a one-page document into `job.page_values`. Pages already read with
     this template and revision are skipped, so a stopped run resumes. A page that cannot be
     read (its file, the PDF or the engine fails) is stored as unreadable without a source, so
-    the next run tries it again; the run goes on. Whether the engine is there at all is the
+    the next run tries it again; the run goes on. At the end the firm names read for certain
+    are looked for in the text of the pages read now; with `texts` given, the text keys of those
+    pages go there instead and the caller does that. Whether the engine is there at all is the
     caller's check (`engine.available()`), made once before."""
     source = (template.id, template_revision(template, lists))
     total, read = len(page_ids), 0
     failed: dict[str, str] = {}
+    found = {} if texts is None else texts
+    names = any(v.firm_name for v in template.variables)
     for number, pid in enumerate(page_ids, 1):
         if should_stop is not None and should_stop():
             break
         if job.page_value_sources.get(pid) != source:
             try:
                 image = page_image(pid)
+
+                def keep(_index, lines, pid=pid) -> None:
+                    found[pid] = page_text_key(lines, template.equivalents)
+
                 values = read_document(template, 1, lambda _, image=image: image, engine,
-                                    lists)
+                                       lists, on_lines=keep if names else None)
             except (OSError, pdfium.PdfiumError, EngineUnavailable, RuntimeError) as error:
                 failed[pid] = f"Sayfa okunamadı: {error}"
                 job.page_values[pid] = _unreadable(template, failed[pid])
@@ -103,6 +140,8 @@ def read_pages(
                 read += 1
         if progress is not None:
             progress(number, total)
+    if texts is None:
+        _note_mentions(job, template, page_ids, found)
     return ReadResult(read, failed)
 
 
@@ -182,7 +221,8 @@ class _Relation:
             var: {ck} for var, ck in self._keys(b).items()}
         tolerance = self.template.group_tolerance
         for var in keys_a.keys() & keys_b.keys():
-            if not any(distance(x, y) <= tolerance for x in keys_a[var] for y in keys_b[var]):
+            if not any(distance(x, y) <= key_limit(x, tolerance)
+                       for x in keys_a[var] for y in keys_b[var]):
                 return DIFFERENT
         return UNKNOWN
 
@@ -221,6 +261,7 @@ def read_runs(
     read = 0
     failed: dict[str, str] = {}
     probed: set[str] = set()
+    texts: dict[str, str] = {}  # of the pages read now, for the names they mention
     same = _same_run(template)
     segments = _segments(job, page_ids)
     lock = threading.Lock()  # pages are rendered one at a time (PDFium); OCR runs in parallel
@@ -236,7 +277,8 @@ def read_runs(
                 if should_stop is not None and should_stop():
                     raise _Stopped
                 pid = pages[i]
-                result = read_pages(job, template, [pid], render, engine, lists=lists)
+                result = read_pages(job, template, [pid], render, engine, lists=lists,
+                                    texts=texts)
                 with lock:
                     read += result.read
                     failed.update(result.failed)
@@ -267,7 +309,9 @@ def read_runs(
             hints = [1.0 if i and files[i] != files[i - 1] else 0.0 for i in range(len(pages))]
             split_runs(len(pages), key_at, same, options, hints)
     except _Stopped:
+        _note_mentions(job, template, page_ids, texts)
         return ReadResult(read, failed)
+    _note_mentions(job, template, page_ids, texts)
     if progress is not None:
         progress(total, total)
     skipped = frozenset(pid for _start, pages in segments for pid in pages
@@ -323,6 +367,18 @@ def _role_values(job: Job, template: Template, pid: str) -> tuple[RoleValue, ...
                                    value.flagged or repeated, matches(text, variable.shapes),
                                    variable.compare_chars))
     return tuple(found)
+
+
+def _mentions(job: Job, template: Template, pid: str) -> tuple[RoleValue, ...]:
+    """The firm names found in the page's text, as each firm-name variable compares them."""
+    found: dict[str, RoleValue] = {}
+    for text in mentioned_names(job.page_values.get(pid, {})):
+        for variable in template.variables:
+            if variable.firm_name:
+                value = RoleValue(variable.key, True, text, 0.0, True,
+                                  chars=variable.compare_chars)
+                found.setdefault(role_key(value, template.equivalents), value)
+    return tuple(found.values())
 
 
 class _Run:
@@ -385,8 +441,9 @@ class _Grouping:
         self.job, self.template = job, template
         self.skipped = skipped
         pids = [pid for _, pages in segments for pid in pages]
-        self.links = link_firms([PageKeys(pid, () if pid in skipped
-                                          else _role_values(job, template, pid))
+        self.links = link_firms([PageKeys(pid) if pid in skipped
+                                 else PageKeys(pid, _role_values(job, template, pid),
+                                               _mentions(job, template, pid))
                                  for pid in pids],
                                 template.group_tolerance, template.equivalents,
                                 template.min_confidence)
@@ -418,7 +475,7 @@ class _Grouping:
         for i, run in enumerate(runs):
             if i:
                 run.start = self._cut(runs, i, firm_of, marks)
-            self._page_marks(run, pages[0], placement.unplaced, firm_of, marks)
+            self._page_marks(run, pages[0], placement, firm_of, marks)
             if run.firm is not None:
                 self.seen.setdefault(run.firm, []).append(run.pids[0])
         for pid in pages:
@@ -460,11 +517,12 @@ class _Grouping:
         marks[pid] = GroupMark(reason, detail, True)
         return reason
 
-    def _page_marks(self, run: _Run, first: str, unplaced: frozenset[str],
+    def _page_marks(self, run: _Run, first: str, placement: Placement,
                     firm_of: Mapping[str, int | None], marks: dict[str, GroupMark]) -> None:
         """The marks of the run's pages that carry no cut mark, and the run's values. A page
         with no usable key is marked only when its firm is a guess: the range rule placed it
-        nowhere (it lies after one firm's last key, before the next firm's first)."""
+        nowhere (it lies after one firm's last key, before the next firm's first). Pages that
+        belong together but to no known firm are marked once, on the first."""
         links = self.links
         for pid in run.pids:
             unread = pid in links.loose_keys or not self.trusted[pid]
@@ -474,7 +532,12 @@ class _Grouping:
                 pass  # not read by the fast split: it lies inside the run, nothing to say
             elif pid in links.conflicts:
                 marks[pid] = GroupMark("karisik", links.conflicts[pid], False)
-            elif pid in unplaced or (pid != first and unread and firm_of[pid] is None):
+            elif pid in placement.alike:
+                marks[pid] = GroupMark("benzer", placement.alike[pid], False)
+            elif pid in placement.together:
+                pass  # its name group's first page carries the mark
+            elif pid in placement.unplaced or (pid != first and firm_of[pid] is None
+                                               and (unread or pid in links.name_groups)):
                 marks[pid] = GroupMark("okunamadi", "", False)
             elif benzer := run.differences(self.keys(pid), self.names):
                 marks[pid] = GroupMark("benzer", benzer, False)

@@ -15,10 +15,10 @@ from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
-from evrakci.pipeline.templates.keys import compare_key, distance
+from evrakci.pipeline.templates.keys import bounded_distance, compare_key, distance
 
 __all__ = ["BRIDGE", "NEAR_MISS", "TWO_KEYS", "FirmLinks", "PageKeys", "Placement", "RoleValue",
-           "link_firms", "place", "role_key"]
+           "key_limit", "link_firms", "place", "role_key"]
 
 TWO_KEYS = "Bu sayfada iki firmanın anahtarı var"
 BRIDGE = "Bu sayfa iki firmayı birleştiriyor"
@@ -43,10 +43,21 @@ def role_key(value: RoleValue, equivalents: Sequence[tuple[str, str]]) -> str:
     return ck[:value.chars] if value.chars else ck
 
 
+SHORT_NUMBER = 6
+
+
+def key_limit(ck: str, tolerance: int) -> int:
+    """How far off a key may be and still be the same: nothing for a short number, as the
+    registry numbers of two firms are often one digit apart (5670, 5672)."""
+    return 0 if ck.isdigit() and len(ck) <= SHORT_NUMBER else tolerance
+
+
 @dataclass(frozen=True)
 class PageKeys:
     page_id: str
     values: tuple[RoleValue, ...] = ()
+    # trusted names of other pages found somewhere in this page's text (pipeline.mentions)
+    mentions: tuple[RoleValue, ...] = ()
 
 
 @dataclass
@@ -57,6 +68,7 @@ class _Page:
     trusted_names: dict[str, str] = field(default_factory=dict)
     loose_key: bool = False  # it has a key reading, but no trusted one
     looked_up: bool = False  # placed only by looking an untrusted value up
+    mentioned: bool = False  # placed only by a name in its text
     trusted: dict[str, tuple[str, str]] = field(default_factory=dict)  # var -> (ck, text)
 
 
@@ -74,6 +86,10 @@ class FirmLinks:
     looked_up: frozenset[str] = frozenset()  # pages placed only by an untrusted lookup
     # page id -> {variable: (compare key, text)} of its trusted values (keys and names)
     trusted: dict[str, dict[str, tuple[str, str]]] = field(default_factory=dict)
+    mentioned: frozenset[str] = frozenset()  # pages placed only by a name in their text
+    # page id -> number of its name group, for names no key was ever read with
+    name_groups: dict[str, int] = field(default_factory=dict)
+    key_variables: dict[int, frozenset[str]] = field(default_factory=dict)  # firm -> its keys
 
     def firm_of(self, page_id: str) -> int | None:
         return self.firms.get(page_id)
@@ -92,7 +108,7 @@ class _Links:
         self.parent: list[int] = []
         self.texts: list[str] = []
         self.by_variable: dict[str, list[tuple[str, int]]] = {}  # variable -> [(ck, node)]
-        self.keys: dict[int, dict[str, int]] = {}  # root -> {key variable: node}
+        self.keys: dict[int, dict[str, set[int]]] = {}  # root -> {key variable: its nodes}
         self.pages: dict[int, int] = {}  # root -> pages that rest on the group
 
     def find(self, node: int) -> int:
@@ -106,6 +122,8 @@ class _Links:
         one: the same name under "Ünvan" and "Eski ünvan" is one firm): the same text, else the
         first one made within the tolerance (or `limit`)."""
         limit = self.tolerance if limit is None else limit
+        if not value.name:
+            limit = key_limit(ck, limit)
         nodes = self.by_variable.get(_space(value), [])
         for known, node in nodes:
             if known == ck:
@@ -115,6 +133,14 @@ class _Links:
                 return node
         return None
 
+    def near(self, value: RoleValue, ck: str, limit: int) -> set[int]:
+        """The groups an untrusted key may mean: the same text's, else all within `limit` (an
+        unsure 5671 may be 5670 or 5672)."""
+        nodes = self.by_variable.get(_space(value), [])
+        same = {self.find(node) for known, node in nodes if known == ck}
+        return same or {self.find(node) for known, node in nodes
+                        if distance(known, ck) <= limit}
+
     def node(self, value: RoleValue, ck: str) -> int:
         found = self.lookup(value, ck)
         if found is not None:
@@ -123,7 +149,7 @@ class _Links:
         self.parent.append(node)
         self.texts.append(value.text)
         self.by_variable.setdefault(_space(value), []).append((ck, node))
-        self.keys[node] = {} if value.name else {value.variable: node}
+        self.keys[node] = {} if value.name else {value.variable: {node}}
         self.pages[node] = 0
         return node
 
@@ -133,16 +159,23 @@ class _Links:
         if ra == rb:
             return None
         ka, kb = self.keys[ra], self.keys[rb]
-        if any(var in ka and ka[var] != node for var, node in kb.items()):
+        if any(var in ka and not ka[var] & nodes for var, nodes in kb.items()):
             return TWO_KEYS
         if self.pages[ra] >= 2 and self.pages[rb] >= 2:
             return BRIDGE
+        self.join(ra, rb)
+        return None
+
+    def join(self, a: int, b: int) -> None:
+        """Join the groups of a and b, whatever they hold."""
+        ra, rb = self.find(a), self.find(b)
+        if ra == rb:
+            return
         root, other = min(ra, rb), max(ra, rb)  # the older group stays the root
         self.parent[other] = root
-        self.keys[root] = {**ka, **kb}  # no key variable is in both (checked above)
+        for var, nodes in self.keys.pop(other).items():
+            self.keys[root].setdefault(var, set()).update(nodes)
         self.pages[root] += self.pages.pop(other)
-        del self.keys[other]
-        return None
 
 
 def _trusted(value: RoleValue, ck: str, min_confidence: float) -> bool:
@@ -151,6 +184,86 @@ def _trusted(value: RoleValue, ck: str, min_confidence: float) -> bool:
 
 
 NEAR_MISS = 1  # a value that breaks its rules links only this many characters off
+
+
+SAME_NAME = 20  # letters of a name two groups must share to be one firm
+NAME_HEAD = 10  # its first letters, exact
+
+
+def _same_name(a: str, b: str) -> bool:
+    """One long name, or the start of the other (a branch adds its place, a page cuts a name
+    off), at most one letter in twenty off."""
+    a, b = sorted((a, b), key=len)
+    if len(a) < SAME_NAME or a[:NAME_HEAD] != b[:NAME_HEAD]:
+        return False
+    limit = len(a) // 20
+    return any(bounded_distance(a, b[:len(a) + off], limit) <= limit
+               for off in range(-limit, limit + 1))
+
+
+def _join_same_names(links: _Links, state: dict[str, _Page], pages: Sequence[PageKeys],
+                     equivalents: Sequence[tuple[str, str]]) -> None:
+    """Groups with different keys but one long trusted name are one firm: its branch has a
+    registry number of its own. (A long ünvan is unique; `benzer` marks show the other key.)
+    A page's name counts as read beside its label and as spelled by the names found in its
+    text that start the same; a name in the text that does not may be another party's."""
+    by_head: dict[str, list[tuple[str, int]]] = {}
+    for page in pages:
+        info = state[page.page_id]
+        if info.anchor is None or not info.strong:
+            continue
+        own = list(info.trusted_names.values())
+        spelled = [ck for value in page.mentions if (ck := role_key(value, equivalents))
+                   and any(_same_name(ck[:SAME_NAME], name[:SAME_NAME]) for name in own)]
+        for ck in dict.fromkeys(own + spelled):
+            known = by_head.setdefault(ck[:NAME_HEAD], [])
+            for other, anchor in known:
+                if links.find(anchor) != links.find(info.anchor) and _same_name(ck, other):
+                    links.join(anchor, info.anchor)
+            if (ck, info.anchor) not in known:
+                known.append((ck, info.anchor))
+
+
+def _look_up_mentions(links: _Links, state: dict[str, _Page], pages: Sequence[PageKeys],
+                      equivalents: Sequence[tuple[str, str]]) -> None:
+    """A page no trusted value placed goes to the one firm its text names. With names of
+    several groups it goes to the only one that has a key; else it stays open.
+
+    Names that start alike and are found in one text are spellings of one name (OCR reads a
+    long ünvan a little differently on every page): their groups are joined first, unless one
+    has a key."""
+    found: dict[str, list[tuple[str, int]]] = {}
+    for page in pages:
+        keys = [role_key(value, equivalents) for value in page.mentions]
+        nodes = [links.lookup(value, ck, 0)
+                 for value, ck in zip(page.mentions, keys, strict=True)]
+        here = found[page.page_id] = [(ck, node) for ck, node in zip(keys, nodes, strict=True)
+                                      if node is not None]
+        for i, (a, first) in enumerate(here):
+            for b, second in here[i + 1:]:
+                ra, rb = links.find(first), links.find(second)
+                if ra != rb and not links.keys[ra] and not links.keys[rb] and (
+                        _start_alike([a], [b])):
+                    links.join(ra, rb)
+    # a page with a trusted key that names one firm ties that name to the key
+    for page in pages:
+        info = state[page.page_id]
+        if not info.strong:
+            continue
+        own = links.find(info.anchor)
+        others = list({links.find(node) for _ck, node in found[page.page_id]} - {own})
+        if len(others) == 1 and not links.keys[others[0]]:
+            links.join(own, others[0])
+    for page in pages:
+        info = state[page.page_id]
+        if info.anchor is not None:
+            continue
+        groups = {links.find(node) for _ck, node in found[page.page_id]}
+        if len(groups) > 1:
+            groups = {root for root in groups if links.keys[root]}
+        if len(groups) == 1:
+            info.anchor = groups.pop()
+            info.mentioned = True
 
 
 def _look_up(links: _Links, state: dict[str, _Page],
@@ -183,8 +296,7 @@ def _look_up(links: _Links, state: dict[str, _Page],
                     if value.name != want_name:
                         continue
                     limit = links.tolerance if value.fits else near
-                    if (node := links.lookup(value, ck, limit)) is not None:
-                        groups.add(links.find(node))
+                    groups |= links.near(value, ck, limit)
                     groups.update(links.find(node) for space, known, node in agreed
                                   if space == _space(value)
                                   and (known == ck if value.fits
@@ -261,20 +373,25 @@ def link_firms(pages: Sequence[PageKeys], tolerance: int,
             conflicts[page.page_id] = refused[0]
         if info.anchor is not None:
             links.pages[links.find(info.anchor)] += 1
+    _join_same_names(links, state, pages, equivalents)
+    _look_up_mentions(links, state, pages, equivalents)
     _look_up(links, state, loose)
     keyed = any(links.keys.values())
     numbers: dict[int, int] = {}
     firms: dict[str, int | None] = {}
+    name_groups: dict[str, int] = {}
     for page in pages:
         info = state[page.page_id]
         root = links.find(info.anchor) if info.anchor is not None else None
         if root is None or (keyed and not links.keys[root]):
-            firms[page.page_id] = None  # a name no key was ever read with: neighbour rule
+            firms[page.page_id] = None  # a name no key was ever read with: see `place`
+            if root is not None and not info.looked_up:
+                name_groups[page.page_id] = root
             continue
         firms[page.page_id] = numbers.setdefault(root, len(numbers) + 1)
     labels = {}
     for root, number in numbers.items():
-        first = min(links.keys[root].values(), default=root)
+        first = min((min(nodes) for nodes in links.keys[root].values()), default=root)
         labels[number] = links.texts[first]
     return FirmLinks(
         firms, frozenset(pid for pid, info in state.items() if info.strong), conflicts,
@@ -282,7 +399,9 @@ def link_firms(pages: Sequence[PageKeys], tolerance: int,
         {pid: info.trusted_names for pid, info in state.items()},
         frozenset(pid for pid, info in state.items() if info.loose_key), labels,
         frozenset(pid for pid, info in state.items() if info.looked_up),
-        {pid: info.trusted for pid, info in state.items()})
+        {pid: info.trusted for pid, info in state.items()},
+        frozenset(pid for pid, info in state.items() if info.mentioned), name_groups,
+        {number: frozenset(links.keys[root]) for root, number in numbers.items()})
 
 
 @dataclass(frozen=True)
@@ -291,41 +410,135 @@ class Placement:
     # name-only pages the neighbour rule could not place, and pages whose untrusted lookup
     # named a firm that is not on the page before or after them
     unplaced: frozenset[str]
+    # page id -> why staff should look: the first page of a name group placed by a likeness, a
+    # page with a key of another kind among one firm's pages
+    alike: dict[str, str] = field(default_factory=dict)
+    # pages of a name group no rule could tie to a firm, but for its first: they belong together
+    together: frozenset[str] = frozenset()
 
 
-def _voted_names(links: FirmLinks, page_ids: Sequence[str], firms: list[int | None],
-                 at: int, step: int) -> list[str]:
-    """The voted names (one per name variable) of the run of `firms[at]` around `at`, walking
-    by `step` over its pages and pages without a firm."""
-    firm = firms[at]
+OTHER_KEY = "Sayfada başka bir anahtar var; firmanın sayfaları arasında olduğu için ayrılmadı"
+ALIKE = "Ünvan komşu belgedekine benziyor ama aynı okunmadı"
+START = 12  # two names that start alike this far are near each other
+START_OFF = 2  # characters that may be off in it: a neighbour is only compared, and marked
+
+
+def _voted(links: FirmLinks, page_ids: Sequence[str]) -> list[str]:
+    """The most frequent trusted name of the pages, per name variable."""
     counts: dict[str, Counter[str]] = {}
-    i = at
+    for pid in page_ids:
+        for var, ck in links.trusted_names.get(pid, {}).items():
+            counts.setdefault(var, Counter())[ck] += 1
+    return [counter.most_common(1)[0][0] for counter in counts.values()]
+
+
+def _run_names(links: FirmLinks, page_ids: Sequence[str], firms: list[int | None],
+               at: int, step: int) -> list[str]:
+    """The voted names of the run of `firms[at]` around `at`, walking by `step` over its pages
+    and pages without a firm."""
+    firm, pids, i = firms[at], [], at
     while 0 <= i < len(firms) and firms[i] in (firm, None):
         if firms[i] == firm:
-            for var, ck in links.trusted_names.get(page_ids[i], {}).items():
-                counts.setdefault(var, Counter())[ck] += 1
+            pids.append(page_ids[i])
         i += step
-    return [counter.most_common(1)[0][0] for counter in counts.values()]
+    return _voted(links, pids)
 
 
 def _gap(names: Sequence[str], voted: Sequence[str]) -> int | None:
     return min((distance(a, b) for a in names for b in voted), default=None)
 
 
-def place(page_ids: Sequence[str], links: FirmLinks, tolerance: int) -> Placement:
-    """The firm of each page of one unbroken stretch, in creation order.
+def _start_alike(names: Sequence[str], voted: Sequence[str]) -> bool:
+    return any(min(len(a), len(b)) >= START and distance(a[:START], b[:START]) <= START_OFF
+               for a in names for b in voted)
 
-    Sandwich: between two pages of firm X, every page belongs to X unless a trusted key of
-    another firm stands between them. Neighbour rule: a name-only page with no firm joins the
-    run before or after it whose voted names are within the tolerance, when only one is."""
-    firms = [links.firm_of(pid) for pid in page_ids]
-    # An untrusted reading never starts a document by itself (spec section 5.2): it keeps the
-    # firm it looked up only when the page before or after it has that firm.
-    dropped = {k for k, pid in enumerate(page_ids) if pid in links.looked_up
-               and firms[k] not in {firms[i] for i in (k - 1, k + 1)
-                                    if 0 <= i < len(firms) and page_ids[i] not in links.looked_up}}
+
+def _neighbours(firms: list[int | None], first: int, last: int) -> tuple[int | None, int | None]:
+    """The nearest pages with a firm before `first` and after `last`."""
+    return (next((i for i in range(first - 1, -1, -1) if firms[i] is not None), None),
+            next((i for i in range(last + 1, len(firms)) if firms[i] is not None), None))
+
+
+def _drop_far_lookups(page_ids: Sequence[str], links: FirmLinks,
+                      firms: list[int | None]) -> set[int]:
+    """An untrusted reading never starts a document by itself (spec section 5.2): it keeps the
+    firm it looked up only when the page before or after it has that firm. A name in the text
+    is surer: the nearest page placed by a trusted value, before or after, must have its firm."""
+    weak = links.looked_up | links.mentioned
+    solid = [firm if pid not in weak else None
+             for pid, firm in zip(page_ids, firms, strict=True)]
+    dropped = set()
+    for k, pid in enumerate(page_ids):
+        if firms[k] is None or pid not in weak:
+            continue
+        if pid in links.mentioned:
+            near = _neighbours(solid, k, k)
+        else:
+            near = tuple(i for i in (k - 1, k + 1) if 0 <= i < len(firms))
+        if firms[k] not in {solid[i] for i in near if i is not None}:
+            dropped.add(k)
     for k in dropped:
         firms[k] = None
+    return dropped
+
+
+def _pages_of(firms: Sequence[int | None]) -> dict[int, list[int]]:
+    """Firm -> the indices of its pages, in order."""
+    pages: dict[int, list[int]] = {}
+    for k, firm in enumerate(firms):
+        if firm is not None:
+            pages.setdefault(firm, []).append(k)
+    return pages
+
+
+def _join_lone_keys(page_ids: Sequence[str], links: FirmLinks,
+                    firms: list[int | None]) -> dict[str, str]:
+    """A key that nothing ties to the firm whose pages lie on both sides of it, and of a kind
+    that firm was never read with, does not make a firm: the tax number of the bank on a
+    payment slip, or the firm's own that no other page shows. Only pages placed by trusted
+    values tell where a firm lies. Returns the pages to look at."""
+    weak = links.looked_up | links.mentioned
+    spans = _pages_of([None if pid in weak else firm
+                       for pid, firm in zip(page_ids, firms, strict=True)])
+    look = {}
+    for firm, at in spans.items():
+        around = [other for other, its in spans.items()
+                  if other != firm and its[0] < at[0] and at[-1] < its[-1]]
+        if len(around) != 1:
+            continue
+        kinds = links.key_variables.get(firm, frozenset())
+        others = links.key_variables.get(around[0], frozenset())
+        if not kinds or not others or kinds & others:
+            continue
+        for k, its_firm in enumerate(firms):
+            if its_firm == firm:
+                firms[k] = around[0]
+        look.update({page_ids[k]: OTHER_KEY for k in at if page_ids[k] in links.strong})
+    return look
+
+
+def _join_name_groups(page_ids: Sequence[str], links: FirmLinks,
+                      firms: list[int | None]) -> dict[int, list[int]]:
+    """A firm's pages are one unbroken run, so a name group whose pages lie among those of one
+    firm, and of no other, is that firm under another name (an old ünvan, a misread one).
+    Returns the groups left over: number -> page indices."""
+    groups: dict[int, list[int]] = {}
+    for k, pid in enumerate(page_ids):
+        if firms[k] is None and pid in links.name_groups:
+            groups.setdefault(links.name_groups[pid], []).append(k)
+    spans = _pages_of(firms)
+    for number, pages in list(groups.items()):
+        around = {firm for firm, at in spans.items() if at[0] < pages[-1] and pages[0] < at[-1]}
+        if len(around) == 1:
+            firm = around.pop()
+            for k in groups.pop(number):
+                firms[k] = firm
+    return groups
+
+
+def _sandwich(page_ids: Sequence[str], links: FirmLinks, firms: list[int | None]) -> None:
+    """Between two pages of firm X, every page belongs to X unless a trusted key of another
+    firm stands between them."""
     open_: dict[int, int] = {}  # firm -> its last page index not closed by another firm's key
     for j, pid in enumerate(page_ids):
         firm = firms[j]
@@ -339,20 +552,61 @@ def place(page_ids: Sequence[str], links: FirmLinks, tolerance: int) -> Placemen
                 firms[k] = firm
             open_ = {f: last for f, last in open_.items() if f == firm or last < i}
         open_[firm] = j
+
+
+def place(page_ids: Sequence[str], links: FirmLinks, tolerance: int) -> Placement:
+    """The firm of each page of one unbroken stretch, in creation order: the sandwich rule
+    (`_sandwich`), name groups among one firm's pages (`_join_name_groups`), and the neighbour
+    rule: a name-only page or name group with no firm joins the run before or after it whose
+    voted names are within the tolerance, else start alike, when only one is."""
+    firms = [links.firm_of(pid) for pid in page_ids]
+    alike = _join_lone_keys(page_ids, links, firms)
+    dropped = _drop_far_lookups(page_ids, links, firms)
+    groups = _join_name_groups(page_ids, links, firms)
+    alike.update(_join_lone_keys(page_ids, links, firms))  # a name group may widen a firm
+    _sandwich(page_ids, links, firms)
     unplaced = {page_ids[k] for k in dropped if firms[k] is None}
+
+    def neighbour(names: Sequence[str], first: int, last: int) -> tuple[int | None, bool]:
+        """(the firm of the one run near these names, whether they only start alike)"""
+        sides = [(firms[at], _run_names(links, page_ids, firms, at, step))
+                 for at, step in zip(_neighbours(firms, first, last), (-1, 1), strict=True)
+                 if at is not None]
+        near = [firm for firm, voted in sides
+                if (gap := _gap(names, voted)) is not None and gap <= tolerance]
+        if near:
+            return (near[0] if len(near) == 1 else None), False
+        near = [firm for firm, voted in sides if _start_alike(names, voted)]
+        return (near[0] if len(near) == 1 else None), True
+
+    together: set[str] = set()
+    for pages in groups.values():
+        pages = [k for k in pages if firms[k] is None]
+        if len(pages) < 2:
+            continue  # one page: the neighbour rule below
+        first, last = pages[0], pages[-1]
+        if any(firm is not None for firm in firms[first:last + 1]):
+            continue  # another firm's pages lie between: each page by itself
+        firm, likeness = neighbour(_voted(links, [page_ids[k] for k in pages]), first, last)
+        if firm is None:
+            together.update(page_ids[first + 1:last + 1])
+            continue
+        firms[first:last + 1] = [firm] * (last + 1 - first)
+        if likeness:
+            alike[page_ids[first]] = ALIKE
     for k, pid in enumerate(page_ids):
         names = list(links.names.get(pid, {}).values())
-        if firms[k] is not None or not names or k in dropped:
+        if firms[k] is not None or not names or k in dropped or pid in together:
             continue
-        before = next((i for i in range(k - 1, -1, -1) if firms[i] is not None), None)
-        after = next((i for i in range(k + 1, len(firms)) if firms[i] is not None), None)
-        gaps = []
-        for at, step in ((before, -1), (after, 1)):
-            gap = None if at is None else _gap(names, _voted_names(links, page_ids, firms,
-                                                                    at, step))
-            gaps.append(gap is not None and gap <= tolerance)
-        if gaps[0] != gaps[1]:
-            firms[k] = firms[before] if gaps[0] else firms[after]
-        else:
+        firm, likeness = neighbour(names, k, k)
+        if firm is None:
             unplaced.add(pid)
-    return Placement(tuple(firms), frozenset(unplaced))
+            continue
+        firms[k] = firm
+        if likeness:
+            alike[pid] = ALIKE
+    _sandwich(page_ids, links, firms)
+    return Placement(tuple(firms),
+                     frozenset(pid for k, pid in enumerate(page_ids)
+                               if pid in unplaced and firms[k] is None and pid not in together),
+                     alike, frozenset(together))

@@ -226,13 +226,18 @@ def read_document(
     engine: OcrEngine,
     lists=None,
     on_label: Callable[[LabelFinding], None] | None = None,
+    on_lines: Callable[[int, list[Line]], None] | None = None,
 ) -> dict[str, VariableValue]:
+    """The document's values. `on_lines` gets the text lines of each page (from 0) that was
+    read as a whole, which is done for label sections only."""
     images: dict[int, Image.Image] = {}
     page_lines: dict[int, list[Line]] = {}  # page words, OCR'd once per page
 
     def lines_of(index: int, page: Image.Image) -> list[Line]:
         if index not in page_lines:
             page_lines[index] = text_lines(engine.read_page(page))
+            if on_lines is not None:
+                on_lines(index, page_lines[index])
         return page_lines[index]
 
     def image(index: int) -> Image.Image:

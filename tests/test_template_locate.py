@@ -329,3 +329,13 @@ def test_bounded_distance_is_exact_within_its_limit():
         limit = rng.randint(0, 4)
         exact = distance(a, b)
         assert bounded_distance(a, b, limit) == (exact if exact <= limit else limit + 1)
+
+
+def test_a_heading_is_not_a_label_that_ends_in_a_short_word():
+    """"Ticaret Sicili" is two letters off "Ticaret Sicil No", but its "No" is not there."""
+    labels = ["Sicil No", "Ticaret Sicil No", "Ticaret Sicil No:"]
+    heading = row("ÖRNEKKÖY TİCARET SİCİLİ MEMURLUĞU", 100, 100)
+    assert find_label(lines(heading), labels) is None
+    match = find_label(lines(heading, row("Ticaret Sicili No : 4711", 100, 300)), labels)
+    assert match.box[1] == 300 and match.count == 1
+    assert find_label(lines(row("Ticaret Sicil N0 4711", 100, 300)), labels) is not None

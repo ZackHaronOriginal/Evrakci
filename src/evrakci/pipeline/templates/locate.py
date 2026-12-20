@@ -229,17 +229,18 @@ def _candidates(
     equivalents: Sequence[tuple[str, str]],
 ) -> list[tuple[int, int, int, int, int, str, Box]]:
     candidates: list[tuple[int, int, int, int, int, str, Box]] = []
-    labels = []
+    labels: list[tuple[str, str, int, int, str]] = []
     for variant in variants:
         key = compare_key(variant, equivalents)
         if key:
             labels.append((variant, key, max(1, len(key) // 6),
-                           max(PHRASE_WORDS, len(variant.replace("/", " / ").split()))))
+                           max(PHRASE_WORDS, len(variant.replace("/", " / ").split())),
+                           _short_end(variant, key, equivalents)))
     if not labels:
         return candidates
     # every phrase of up to the longest label's words, keyed once for all labels
     phrases: list[tuple[int, int, str, Box]] = []  # (line, words, key, box)
-    most = max(longest for *_, longest in labels)
+    most = max(longest for *_, longest, _end in labels)
     for line_index, line in enumerate(lines):
         words = [w for w in line.words if _inside(w.box, search_px)]
         for start in range(len(words)):
@@ -249,16 +250,29 @@ def _candidates(
                 if phrase_key:  # only punctuation: never a label
                     phrases.append((line_index, n, phrase_key, _union([w.box for w in phrase])))
     known: dict[tuple[str, str], int] = {}  # "Unvan" and "Unvan:" share one key
-    for variant, key, allow, longest in labels:
+    for variant, key, allow, longest, end in labels:
         for line_index, n, phrase_key, box in phrases:
             if n > longest or abs(len(phrase_key) - len(key)) > allow:
                 continue
             edits = known.get((phrase_key, key))
             if edits is None:
                 edits = known[phrase_key, key] = bounded_distance(phrase_key, key, allow)
-            if edits <= allow:
+            if edits <= allow and (
+                    not end or bounded_distance(phrase_key[-len(end):], end, 1) <= 1):
                 candidates.append((line_index, box[0], -len(key), edits, n, variant, box))
     return candidates
+
+
+SHORT_WORD = 3
+
+
+def _short_end(label: str, key: str, equivalents: Sequence[tuple[str, str]]) -> str:
+    """The key of a label's short last word ("No"), or "". A long label's allowed edits could
+    swallow it whole, and "Ticaret Sicili" in a heading would pass for "Ticaret Sicil No"."""
+    words = [k for word in label.split() if (k := compare_key(word, equivalents))]
+    if len(words) < 2 or len(words[-1]) > SHORT_WORD or not key.endswith(words[-1]):
+        return ""
+    return words[-1]
 
 
 def _places(candidates: list[tuple[int, int, int, int, int, str, Box]],

@@ -139,7 +139,11 @@ split is now `bisect_runs` (binary segmentation, recursive binary search for cha
   inside is read. Different: read the middle and search both halves the same way, until
   each cut lies between two neighbouring read pages. No `max_span`.
 - The probes of one round (one per open range) are independent and read in parallel
-  (`SplitOptions.workers`, default 3; pages are rendered one at a time).
+  (`SplitOptions.workers`, by default the processors less two, 3 to 8; pages are rendered one
+  at a time). While a round waits for its slowest page, free workers read the pages the search
+  may ask for next (`runs._ReadAhead`): both half middles, and where most pages so far had no
+  key also the next candidates. Such a reading counts only when the search asks for the page,
+  so the pages used and the documents are the same as without it.
 - A probe with no usable key is replaced by its nearest neighbours in the range, up to
   `lookahead`; with none, the whole range is read and the grouping places its pages.
 - Pages are compared by the group key only (Sicil No); names are linked afterwards by the

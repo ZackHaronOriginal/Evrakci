@@ -32,16 +32,23 @@ is what reads it (and counts the read). Nothing here knows OCR, templates or the
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable, Hashable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from itertools import zip_longest
 
 __all__ = ["DEFAULT_LOOKAHEAD", "DEFAULT_MAX_SPAN", "DIFFERENT", "SAME", "UNKNOWN", "SplitOptions",
            "SplitResult", "bisect_runs", "split_runs"]
 
 DEFAULT_MAX_SPAN = 5  # pages left unread in a row at most; a longer hidden document is found
 DEFAULT_LOOKAHEAD = 3  # pages read after a key-less probe, looking for a key
-DEFAULT_WORKERS = 3  # each is one Tesseract process: a few hundred MB on a scanned page
+MIN_WORKERS, MAX_WORKERS = 3, 8  # each is one Tesseract process: about 150 MB on a scan
 HINT_SHARE = 0.25  # hints on more than this share of the pages are ignored
+
+
+def default_workers() -> int:
+    """Pages read at once: the computer's processors less two, for the window and the rest."""
+    return min(MAX_WORKERS, max(MIN_WORKERS, (os.cpu_count() or 1) - 2))
 
 
 @dataclass(frozen=True)
@@ -56,7 +63,8 @@ class SplitOptions:
     lookahead: int = DEFAULT_LOOKAHEAD  # after a key-less probe, read up to this many more
     hints: bool = True  # probe likely boundaries (a new file starts) first
     predict: bool = True  # first probe where the run would end if as long as the last one
-    workers: int = DEFAULT_WORKERS  # probe pages of one bisect round read at once
+    # probe pages of one bisect round read at once
+    workers: int = field(default_factory=default_workers)
 
     def __post_init__(self) -> None:
         if self.max_span < 0:
@@ -186,6 +194,7 @@ def bisect_runs(
     same: Callable[[Hashable, Hashable], bool] | None = None,
     lookahead: int = DEFAULT_LOOKAHEAD,
     relation: Callable[[int, int], str] | None = None,
+    expect: Callable[[list[int]], None] | None = None,
 ) -> SplitResult:
     """Binary segmentation of pages 0 .. count-1, trusting the range rule (a firm's pages are
     one unbroken run in the chosen order). The first and last page with a key are read; when
@@ -206,6 +215,9 @@ def bisect_runs(
 
     `keys_at` reads a batch of pages, each at most once, and gives their keys (None: no
     usable key); the probes of one round are independent, so it may read them in parallel.
+    `expect` is told, before a round, the pages that may be asked for after it, likeliest
+    first: whoever reads can start on them while the round's slowest page holds it up. It
+    changes nothing here: the same pages are asked for with and without it.
     """
     same = same or (lambda a, b: a == b)
     known: dict[int, Key] = {}
@@ -217,16 +229,18 @@ def bisect_runs(
             return relation(i, j)
         return SAME if same(known[i], known[j]) else DIFFERENT
 
-    def read(pages: list[int]) -> None:
+    def read(pages: list[int], then: Sequence[int] = ()) -> None:
         todo = sorted({i for i in pages if i not in known})
         if todo:
+            if expect is not None:
+                expect([i for i in dict.fromkeys(then) if i not in known and i not in todo])
             known.update(zip(todo, keys_at(todo), strict=True))
 
     def first_keyed(order: Sequence[int]) -> int | None:
         """The first page of `order` with a key, reading in small batches."""
-        for start in range(0, len(order), max(1, lookahead)):
-            batch = list(order[start:start + max(1, lookahead)])
-            read(batch)
+        for start in range(0, len(order), step):
+            batch = list(order[start:start + step])
+            read(batch, order[start + step:])
             for i in batch:
                 if known[i] is not None:
                     return i
@@ -245,9 +259,20 @@ def bisect_runs(
         """Pages strictly between a and b, nearest the middle first."""
         middle = (a + b) // 2
         out = [middle]
-        for step in range(1, b - a):
-            out += [i for i in (middle + step, middle - step) if a < i < b]
+        for away in range(1, b - a):
+            out += [i for i in (middle + away, middle - away) if a < i < b]
         return out
+
+    def next_probes(pending: dict[tuple[int, int], list[int]], done: int) -> list[int]:
+        """What may be asked for next: the middles of both halves of every open range (its
+        probe has a key); where most pages read so far have no key, also the further
+        candidates of the ranges, in turn."""
+        halves = [(lo + hi) // 2 for (a, b), cands in pending.items()
+                  for lo, hi in ((a, cands[0]), (cands[0], b)) if hi - lo > 1]
+        if sum(key is None for key in known.values()) * 2 <= len(known):
+            return halves
+        further = zip_longest(*(cands[done:] for cands in pending.values()))
+        return halves + [i for turn in further for i in turn if i is not None]
 
     # open ranges (a, b): both ends read with a key, not known to be one firm
     open_ranges = [(low, high)] if low != high else []
@@ -263,7 +288,8 @@ def bisect_runs(
         pending = dict(probes)
         while pending:
             width = 1 if tried == 0 else step
-            read([i for cands in pending.values() for i in cands[tried:tried + width]])
+            read([i for cands in pending.values() for i in cands[tried:tried + width]],
+                 next_probes(pending, tried + width))
             for rng, cands in list(pending.items()):
                 hit = next((i for i in cands[tried:tried + width] if known[i] is not None), None)
                 if hit is not None or tried + width >= len(cands):

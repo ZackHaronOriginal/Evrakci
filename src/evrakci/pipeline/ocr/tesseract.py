@@ -395,11 +395,32 @@ class TesseractEngine:
         return None
 
     def _run(self, image: Image.Image, psm: int) -> list[Word]:
+        buffer = io.BytesIO()
+        # uncompressed: packing and unpacking a page takes longer than handing it over
+        image.save(buffer, format="PPM" if image.mode in ("L", "RGB") else "PNG")
+        return self._read(buffer.getvalue(), psm).get(1, [])
+
+    def _run_all(self, images: list[Image.Image], psm: int) -> list[list[Word]]:
+        """`_run` for many small images in one Tesseract process: starting it and loading the
+        language data takes longer than reading a line. They go in as the pages of one TIFF
+        in memory (nothing is written to disk); each is read on its own, as `_run` reads it."""
+        if len(images) > 1:
+            pages = [image.copy() for image in images]  # Pillow keeps settings of other saves
+            buffer = io.BytesIO()
+            pages[0].save(buffer, format="TIFF", save_all=True, append_images=pages[1:])
+            try:
+                found = self._read(buffer.getvalue(), psm)
+            except EngineUnavailable:
+                found = {}
+            if len(found) == len(images):
+                return [found[number] for number in range(1, len(images) + 1)]
+        return [self._run(image, psm) for image in images]  # one by one: one may be at fault
+
+    def _read(self, data: bytes, psm: int) -> dict[int, list[Word]]:
+        """Run Tesseract on an image file's bytes: {page in the file, from 1: its words}."""
         reason = self.available()
         if reason:
             raise EngineUnavailable(reason)
-        buffer = io.BytesIO()
-        image.save(buffer, format="PNG")
         command = [str(find_tesseract()), "stdin", "stdout", "-l", self.lang, "--psm", str(psm)]
         if self.tessdata_dir is not None:
             command += ["--tessdata-dir", str(ascii_safe_dir(self.tessdata_dir))]
@@ -408,7 +429,7 @@ class TesseractEngine:
         env = {**os.environ, "OMP_THREAD_LIMIT": "1"}
         try:
             result = subprocess.run(
-                command, input=buffer.getvalue(), capture_output=True, check=False, env=env,
+                command, input=data, capture_output=True, check=False, env=env,
                 timeout=_READ_TIMEOUT, **no_window(),
             )
         except subprocess.TimeoutExpired:
@@ -422,15 +443,16 @@ class TesseractEngine:
             io.StringIO(result.stdout.decode("utf-8", "replace")), delimiter="\t",
             quoting=csv.QUOTE_NONE,
         )
-        words = []
+        pages: dict[int, list[Word]] = {}
         for row in rows:
+            words = pages.setdefault(int(row["page_num"]), [])
             text = (row.get("text") or "").strip()
             if row.get("level") != "5" or not text:
                 continue
             left, top = int(row["left"]), int(row["top"])
             box = (left, top, left + int(row["width"]), top + int(row["height"]))
             words.append(Word(nfc(text), box, max(float(row["conf"]), 0.0) / 100))
-        return words
+        return pages
 
     def read_page(self, image: Image.Image) -> list[Word]:
         """The page's words. When the layout pass finds almost nothing (a faint printout of a
@@ -445,12 +467,7 @@ class TesseractEngine:
     def _read_words(self, image: Image.Image, psm: int) -> list[Word]:
         """Words read at the scan's own size, with boxes on `image`."""
         small = at_scan_size(image)
-        if small is image:
-            return self._run(image, psm)
-        sx, sy = image.width / small.width, image.height / small.height
-        return [Word(w.text, (round(w.box[0] * sx), round(w.box[1] * sy),
-                              round(w.box[2] * sx), round(w.box[3] * sy)), w.confidence)
-                for w in self._run(small, psm)]
+        return _boxes_on(image, small, self._run(small, psm))
 
     def read_region(self, image: Image.Image) -> Reading:
         # Only text comes back, so scaling the crop needs no box mapping.
@@ -462,6 +479,22 @@ class TesseractEngine:
         """Words of a small image read as one block of text (as `read_region` reads it), with
         their boxes: used for a line the whole-page reading garbled."""
         return self._read_words(image, psm=6)
+
+    def read_blocks(self, images: list[Image.Image]) -> list[list[Word]]:
+        """`read_block` of every image, much faster than one by one."""
+        small = [at_scan_size(image) for image in images]
+        return [_boxes_on(image, scan, words) for image, scan, words
+                in zip(images, small, self._run_all(small, psm=6), strict=True)]
+
+
+def _boxes_on(image: Image.Image, small: Image.Image, words: list[Word]) -> list[Word]:
+    """Words read on `small`, a scaled copy of `image` (or itself), with boxes on `image`."""
+    if small is image:
+        return words
+    sx, sy = image.width / small.width, image.height / small.height
+    return [Word(w.text, (round(w.box[0] * sx), round(w.box[1] * sy),
+                          round(w.box[2] * sx), round(w.box[3] * sy)), w.confidence)
+            for w in words]
 
 
 def at_scan_size(image: Image.Image) -> Image.Image:

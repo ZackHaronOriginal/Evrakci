@@ -90,12 +90,17 @@ def with_room(page: Image.Image, box: Box) -> Box:
 BandLines = Callable[[Box], Iterator[list[Line]]]  # the small-text lines of a search area
 
 
-def _band_words(engine: OcrEngine, page: Image.Image, band: Box) -> list[Word]:
-    """The words of one band of the page, read on their own, in page pixels."""
-    read = getattr(engine, "read_block", None) or engine.read_page
-    x, y = band[0], band[1]
-    return [Word(w.text, (w.box[0] + x, w.box[1] + y, w.box[2] + x, w.box[3] + y),
-                 w.confidence) for w in read(page.crop(band))]
+def _band_lines(engine: OcrEngine, page: Image.Image, bands: Sequence[Box]) -> list[list[Line]]:
+    """The lines of each band of the page, each band read on its own, in page pixels."""
+    crops = [page.crop(band) for band in bands]
+    if hasattr(engine, "read_blocks"):
+        found = engine.read_blocks(crops)
+    else:
+        read = getattr(engine, "read_block", None) or engine.read_page
+        found = [read(crop) for crop in crops]
+    return [text_lines([Word(w.text, (w.box[0] + x, w.box[1] + y, w.box[2] + x, w.box[3] + y),
+                             w.confidence) for w in words])
+            for (x, y, _, _), words in zip(bands, found, strict=True)]
 
 
 POOR_READ_SHARE = 0.5  # a page whose words are mostly unsure was read poorly
@@ -255,10 +260,16 @@ def read_document(
             bands = small_text_bands(grays[index], search)
             if poorly_read(lines_of(index, page)):
                 bands += page_tiles(search, page.size)
-            for band in bands:
-                if (index, band) not in band_lines:
-                    band_lines[index, band] = text_lines(_band_words(engine, page, band))
-                yield band_lines[index, band]
+            # an engine that reads many at once gets them all, others one as it is asked for
+            at_once = max(1, len(bands)) if hasattr(engine, "read_blocks") else 1
+            for start in range(0, len(bands), at_once):
+                batch = bands[start:start + at_once]
+                new = [band for band in batch if (index, band) not in band_lines]
+                if new:
+                    band_lines.update(zip([(index, band) for band in new],
+                                          _band_lines(engine, page, new), strict=True))
+                for band in batch:
+                    yield band_lines[index, band]
         return lines_in
 
     values = {}

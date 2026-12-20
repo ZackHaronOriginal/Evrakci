@@ -204,9 +204,51 @@ def test_applying_a_fast_plan_drops_the_stale_values_of_skipped_pages():
     runs_of((None, 1), ("1111111111", 40), (None, 1), ("2222222222", 40)),
 ])
 def test_bisect_gives_the_documents_of_a_full_read_with_few_reads(keys):
-    expected, got, full_reads, fast_reads, _result = full_and_fast(keys, bisect=True)
+    expected, got, full_reads, fast_reads, result = full_and_fast(keys, bisect=True)
     assert got == expected
-    assert fast_reads <= 25 < full_reads
+    assert result.read <= 25 < full_reads
+    assert fast_reads <= 2 * 25  # with the pages free workers read ahead in vain
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_reading_ahead_changes_neither_the_pages_read_nor_the_documents(seed):
+    """Free workers read pages the search may want next; only what it asks for may count,
+    however the pages' reading times fall."""
+    import random
+    import time
+
+    rng = random.Random(seed)
+    share = rng.choice((0.2, 0.9))  # of the pages that have a key
+    keys = [str(firm) * 10 if rng.random() < share else None
+            for firm in rng.sample(range(1, 10), rng.randint(1, 5))
+            for _ in range(rng.choice((1, 2, 8, 40)))]
+
+    class SlowEngine(KeyEngine):
+        def read_region(self, image):
+            time.sleep(random.random() / 300)
+            return super().read_region(image)
+
+    def read(workers):
+        t = template()
+        job, ids, page_image = batch(keys)
+        result = read_runs(job, t, ids, page_image, SlowEngine(keys),
+                           SplitOptions(workers=workers))
+        values = {pid: [v.value for v in job.page_values[pid].values()]
+                  for pid in sorted(job.page_values)}
+        return result.read, result.skipped, values, groups(job, t, ids, result.skipped)
+
+    alone = read(1)
+    assert read(6) == alone and alone[0] == len(alone[2])
+
+
+def test_a_stopped_bisect_ends_with_only_whole_pages():
+    keys = runs_of(("1111111111", 30), (None, 60), ("2222222222", 30))
+    t = template()
+    job, ids, page_image = batch(keys)
+    engine = KeyEngine(keys)
+    result = read_runs(job, t, ids, page_image, engine, SplitOptions(workers=4),
+                       should_stop=lambda: engine.reads >= 10)
+    assert 0 < result.read == len(job.page_values) < 30 and not result.skipped
 
 
 def test_bisect_reads_the_probes_of_a_round_in_parallel():

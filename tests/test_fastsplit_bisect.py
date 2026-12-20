@@ -103,3 +103,43 @@ def test_key_less_pages_around_the_middle_are_stepped_over_not_read_whole():
     result, _ = bisect(keys)
     assert list(result.cuts) == [160]
     assert len(result.read) < 120  # far from all 286
+
+
+def test_the_next_pages_are_announced_and_change_nothing():
+    keys = pages(("A", 20), (None, 100), ("B", 20))
+    plain, rounds = bisect(keys)
+    told, asked, again = set(), [], []
+
+    def keys_at(batch):
+        again.append(list(batch))
+        asked.extend(i for i in batch if i in told)
+        return [keys[i] for i in batch]
+
+    result = bisect_runs(len(keys), keys_at, expect=told.update)
+    assert result == plain and again == rounds
+    assert len(asked) >= 0.9 * len(result.read)  # nearly every page was told of before
+
+
+@pytest.mark.parametrize("seed", range(60))
+def test_batches_with_few_keys_in_any_order_match_the_true_cuts(seed):
+    """Firms of one page up to hundreds, in any order, where most pages have no key."""
+    rng = random.Random(seed)
+    share = rng.choice((0.05, 0.3, 0.9))  # of the pages that have a key
+    keys, last, cuts = [], None, []
+    for firm in range(rng.randint(1, 9)):
+        for _ in range(rng.choice((1, 2, 3, 10, 60, 300))):
+            key = f"F{firm}" if rng.random() < share else None
+            if key and last and key != last:
+                cuts.append(len(keys))  # the first page that shows the next firm
+            last = key or last
+            keys.append(key)
+    result, _ = bisect(keys)
+    assert list(result.cuts) == cuts
+
+
+def test_the_worker_count_follows_the_computer(monkeypatch):
+    from evrakci.pipeline import fastsplit
+
+    for processors, workers in ((None, 3), (2, 3), (8, 6), (64, 8)):
+        monkeypatch.setattr(fastsplit.os, "cpu_count", lambda n=processors: n)
+        assert fastsplit.SplitOptions().workers == workers

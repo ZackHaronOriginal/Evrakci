@@ -457,6 +457,38 @@ def test_label_missed_on_the_whole_page_is_found_in_its_text_band():
     assert finding.region[0] > label[2]  # the value is read right of the label, on the page
 
 
+def test_an_engine_that_reads_many_at_once_gets_every_band_once():
+    class ManyEngine(SmallTextEngine):
+        def read_blocks(self, images):
+            self.band_calls.append(len(images))
+            return [list(self.band_words) if i == 0 else [] for i in range(len(images))]
+
+    page = small_line_page()
+    for y in (1200, 1500):
+        ImageDraw.Draw(page).rectangle((120, y, 2360, y + 20), fill=0)
+    engine = ManyEngine([Word("Firma", (10, 6, 60, 26), 0.9),
+                         Word("Unvanı:", (64, 6, 130, 26), 0.9)])
+    t = label_template("Firma Unvanı:")  # found in the first band
+    t.add_variable("Adres")  # found in none
+    t.add_section("Adres", Section(1, (0.0, 0.0, 210.0, 297.0),
+                                   anchor=Anchor(["Adres"], None, (1.0, -1.0, 80.0, 6.0))))
+    values = read_document(t, 1, lambda _i: page, engine)
+    assert values[t.variables[0].key].value == "ÖRNEK A.Ş. ORHANGAZİ ŞUBESİ"
+    assert engine.band_calls == [3]
+
+
+@pytest.mark.parametrize("size", [(2480, 3508), (2345, 3318), (2481, 3509), (3507, 2480)])
+def test_tiles_cover_the_page_and_none_lies_in_another(size):
+    from evrakci.pipeline.templates.locate import page_tiles
+
+    tiles = page_tiles((0, 0, *size), size)
+    assert len(tiles) == 16
+    covered = Image.new("1", size)
+    for tile in tiles:
+        covered.paste(1, tile)
+    assert covered.getextrema()[0] != 0
+
+
 def test_band_reads_are_kept_for_every_section_of_the_page():
     engine = SmallTextEngine([Word("Başka", (10, 6, 60, 26), 0.9)])
     t = label_template("Firma Unvanı:")

@@ -9,9 +9,10 @@ from __future__ import annotations
 import dataclasses
 import threading
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Callable, Hashable, Mapping, Sequence
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
+from functools import partial
 from statistics import mean
 
 import pypdfium2 as pdfium
@@ -95,6 +96,25 @@ def _note_mentions(job: Job, template: Template, page_ids: Sequence[str],
         job.page_values[pid] = {**job.page_values[pid], MENTIONS: mention_value(names)}
 
 
+# a page's values and the key of its text (None: no firm names to look for, or no text read)
+PageReading = tuple[dict[str, VariableValue], str | None]
+
+
+def _read_page(template: Template, pid: str, page_image: Callable[[str], Image.Image],
+               engine: OcrEngine, lists) -> PageReading:
+    image = page_image(pid)
+    text = None
+
+    def keep(_index: int, lines) -> None:
+        nonlocal text
+        text = page_text_key(lines, template.equivalents)
+
+    names = any(v.firm_name for v in template.variables)
+    values = read_document(template, 1, lambda _: image, engine, lists,
+                           on_lines=keep if names else None)
+    return values, text
+
+
 def read_pages(
     job: Job,
     template: Template,
@@ -105,31 +125,27 @@ def read_pages(
     should_stop: Callable[[], bool] | None = None,
     lists=None,
     texts: dict[str, str] | None = None,
+    reading: Callable[[str], PageReading] | None = None,
 ) -> ReadResult:
     """Read each page as a one-page document into `job.page_values`. Pages already read with
     this template and revision are skipped, so a stopped run resumes. A page that cannot be
     read (its file, the PDF or the engine fails) is stored as unreadable without a source, so
     the next run tries it again; the run goes on. At the end the firm names read for certain
     are looked for in the text of the pages read now; with `texts` given, the text keys of those
-    pages go there instead and the caller does that. Whether the engine is there at all is the
-    caller's check (`engine.available()`), made once before."""
+    pages go there instead and the caller does that. `reading` gives a page's reading when the
+    caller has its own way to it. Whether the engine is there at all is the caller's check
+    (`engine.available()`), made once before."""
     source = (template.id, template_revision(template, lists))
     total, read = len(page_ids), 0
     failed: dict[str, str] = {}
     found = {} if texts is None else texts
-    names = any(v.firm_name for v in template.variables)
     for number, pid in enumerate(page_ids, 1):
         if should_stop is not None and should_stop():
             break
         if job.page_value_sources.get(pid) != source:
             try:
-                image = page_image(pid)
-
-                def keep(_index, lines, pid=pid) -> None:
-                    found[pid] = page_text_key(lines, template.equivalents)
-
-                values = read_document(template, 1, lambda _, image=image: image, engine,
-                                       lists, on_lines=keep if names else None)
+                values, text = (reading(pid) if reading is not None else
+                                _read_page(template, pid, page_image, engine, lists))
             except (OSError, pdfium.PdfiumError, EngineUnavailable, RuntimeError) as error:
                 failed[pid] = f"Sayfa okunamadı: {error}"
                 job.page_values[pid] = _unreadable(template, failed[pid])
@@ -137,6 +153,8 @@ def read_pages(
             else:
                 job.page_values[pid] = values
                 job.page_value_sources[pid] = source
+                if text is not None:
+                    found[pid] = text
                 read += 1
         if progress is not None:
             progress(number, total)
@@ -238,6 +256,45 @@ def _same_run(_template: Template):
     return same
 
 
+class _ReadAhead:
+    """Pages read at once for the bisect. A round of the search waits for its slowest page;
+    meanwhile the free workers read the pages it may ask for next. Such a reading is kept
+    here and reaches the job only when the search asks for that page, so what is read into
+    the job, and the result, are the same as without it."""
+
+    def __init__(self, workers: int, read: Callable[[str], PageReading],
+                 should_stop: Callable[[], bool] | None) -> None:
+        self._read, self._should_stop = read, should_stop
+        self._workers = workers
+        self._pool = ThreadPoolExecutor(workers)
+        self._ahead: dict[str, Future[PageReading]] = {}
+
+    def reading(self, pid: str) -> PageReading:
+        """The page's reading: the one made or being made ahead, else read now."""
+        future = self._ahead.pop(pid, None)
+        return self._read(pid) if future is None else future.result()
+
+    def _read_ahead(self, pid: str) -> PageReading:
+        if self._should_stop is not None and self._should_stop():
+            raise _Stopped
+        return self._read(pid)
+
+    def round(self, tasks: Sequence[Callable[[], Hashable]], then: Sequence[str]) -> list:
+        """The results of `tasks`, run at once; free workers read the pages `then`."""
+        for pid, future in list(self._ahead.items()):
+            if future.cancel():  # not begun: the round goes first
+                del self._ahead[pid]
+        asked = [self._pool.submit(task) for task in tasks]
+        for pid in then if self._workers > 1 else ():
+            if pid not in self._ahead:
+                self._ahead[pid] = self._pool.submit(self._read_ahead, pid)
+        wait(asked)  # when one fails, the others still end before the caller goes on
+        return [future.result() for future in asked]
+
+    def close(self) -> None:
+        self._pool.shutdown(cancel_futures=True)
+
+
 def read_runs(
     job: Job,
     template: Template,
@@ -265,11 +322,15 @@ def read_runs(
     same = _same_run(template)
     segments = _segments(job, page_ids)
     lock = threading.Lock()  # pages are rendered one at a time (PDFium); OCR runs in parallel
-    workers = options.workers
 
     def render(pid: str) -> Image.Image:
         with lock:
             return page_image(pid)
+
+    def read_page(pid: str) -> PageReading:
+        return _read_page(template, pid, render, engine, lists)
+
+    ahead = _ReadAhead(options.workers, read_page, should_stop)
     try:
         for _start, pages in segments:
             def key_at(i: int, pages=pages):
@@ -278,7 +339,7 @@ def read_runs(
                     raise _Stopped
                 pid = pages[i]
                 result = read_pages(job, template, [pid], render, engine, lists=lists,
-                                    texts=texts)
+                                    texts=texts, reading=ahead.reading)
                 with lock:
                     read += result.read
                     failed.update(result.failed)
@@ -293,16 +354,20 @@ def read_runs(
                     key_at(i)  # reads the page
                     return _identity(job, template, pages[i])
 
-                def keys_at(indices: list[int], identity_at=identity_at) -> list:
-                    if len(indices) == 1 or workers < 2:
-                        return [identity_at(i) for i in indices]
-                    with ThreadPoolExecutor(min(workers, len(indices))) as pool:
-                        return list(pool.map(identity_at, indices))
+                expected: list[str] = []  # what the search may ask for next
+
+                def expect(indices: list[int], pages=pages, expected=expected) -> None:
+                    expected[:] = [pages[i] for i in indices
+                                   if job.page_value_sources.get(pages[i]) != source]
+
+                def keys_at(indices: list[int], identity_at=identity_at,
+                            expected=expected) -> list:
+                    return ahead.round([partial(identity_at, i) for i in indices], expected)
 
                 relation = _Relation(job, template, pages, probed)
                 bisect_runs(len(pages), keys_at, lookahead=options.lookahead,
                             relation=lambda i, j, relation=relation, pages=pages:
-                            relation(pages[i], pages[j]))
+                            relation(pages[i], pages[j]), expect=expect)
                 continue
             # a new scanned file is a likely place for a cut (a hint: it never makes one)
             files = [parse_page_id(pid)[0] for pid in pages]
@@ -311,6 +376,8 @@ def read_runs(
     except _Stopped:
         _note_mentions(job, template, page_ids, texts)
         return ReadResult(read, failed)
+    finally:
+        ahead.close()
     _note_mentions(job, template, page_ids, texts)
     if progress is not None:
         progress(total, total)

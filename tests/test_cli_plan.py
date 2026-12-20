@@ -283,8 +283,9 @@ def test_plan_olustur_hizli_reads_fewer_pages_for_the_same_plan(tmp_path, capsys
     out = capsys.readouterr().out
     written = json.loads(plan.read_text(encoding="utf-8"))
     assert [len(g["pages"]) for g in written["groups"]] == [7, 5]
-    assert ByPage.reads < 12 and f"Hızlı bölme: {ByPage.reads} / 12 sayfa okundu" in out
-    assert sum(1 for p in written["pages"] if p.get("skipped")) == 12 - ByPage.reads
+    used = 12 - sum(1 for p in written["pages"] if p.get("skipped"))
+    assert used < 12 and f"Hızlı bölme: {used} / 12 sayfa okundu" in out
+    assert used <= ByPage.reads  # free workers may read pages the search never asks for
     assert run("is", "plan-uygula", job, str(plan)) == 0
 
 

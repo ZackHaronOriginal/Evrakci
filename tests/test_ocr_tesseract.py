@@ -412,3 +412,26 @@ def test_a_value_on_a_grey_printed_screen_is_read():
     grey.putdata([rng.randint(196, 240) for _ in range(line.width * line.height)])
     on_grey = Image.composite(line, grey, line.point(lambda v: 255 if v < 128 else 0))
     assert TesseractEngine().read_region(on_grey).text == "ÖRNEK GIDA SANAYİ"
+
+
+@needs_tesseract
+def test_many_images_in_one_process_read_as_each_alone():
+    from evrakci.pipeline.ocr.engine import EngineUnavailable
+
+    images = [render_line("Örnek Sicil No: 4711"), Image.new("L", (300, 50), 255),
+              render_line("Deneme Limited Şirketi"), Image.new("L", (5, 4), 0)]
+    engine = TesseractEngine()
+    alone = [engine.read_block(image) for image in images]
+    assert alone[0] and alone[2]
+    assert engine.read_blocks(images) == alone
+    assert engine.read_blocks([]) == [] and engine.read_blocks(images[:1]) == alone[:1]
+
+    read = engine._read
+
+    def many_fail(data, psm):
+        if data[:2] in (b"II", b"MM"):  # the TIFF of all images
+            raise EngineUnavailable("Tesseract hata verdi")
+        return read(data, psm)
+
+    engine._read = many_fail  # then each is read on its own
+    assert engine.read_blocks(images) == alone

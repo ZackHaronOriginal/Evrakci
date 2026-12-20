@@ -227,6 +227,7 @@ def _candidates(
     variants: Sequence[str],
     search_px: Box | None,
     equivalents: Sequence[tuple[str, str]],
+    strict_end: bool = True,
 ) -> list[tuple[int, int, int, int, int, str, Box]]:
     candidates: list[tuple[int, int, int, int, int, str, Box]] = []
     labels: list[tuple[str, str, int, int, str]] = []
@@ -235,7 +236,7 @@ def _candidates(
         if key:
             labels.append((variant, key, max(1, len(key) // 6),
                            max(PHRASE_WORDS, len(variant.replace("/", " / ").split())),
-                           _short_end(variant, key, equivalents)))
+                           _short_end(variant, key, equivalents) if strict_end else ""))
     if not labels:
         return candidates
     # every phrase of up to the longest label's words, keyed once for all labels
@@ -293,10 +294,12 @@ def label_places(
     variants: Sequence[str],
     search_px: Box | None = None,
     equivalents: Sequence[tuple[str, str]] = (),
+    strict_end: bool = True,
 ) -> list[LabelMatch]:
     """Every distinct place where a label matched (what `find_label`'s count counts), in
-    reading order; the first is `find_label`'s match."""
-    return _places(_candidates(lines, variants, search_px, equivalents))
+    reading order. Without `strict_end` a label's short last word ("No") may be missing:
+    for hiding text, where a place too many is better than one missed."""
+    return _places(_candidates(lines, variants, search_px, equivalents, strict_end))
 
 
 def _mm(value: float, dpi: int) -> int:

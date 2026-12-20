@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import pytest
 from conftest import needs_tesseract
 from fakes import render_line
@@ -5,7 +7,7 @@ from PIL import Image
 
 from evrakci.pipeline.ocr.engine import Reading
 from evrakci.pipeline.templates.model import Section, Template
-from evrakci.pipeline.templates.read import read_document
+from evrakci.pipeline.templates.read import read_document, sensitive_regions
 
 A4 = (2480, 3508)  # 300 dpi
 
@@ -269,6 +271,18 @@ def test_label_section_reads_the_region_next_to_the_label():
     assert value.value == "Örnek A.Ş." and not value.flagged and value.section == 0
     assert engine.page_calls == 1 and len(engine.regions) == 1
     assert value.readings[0].problem is None
+
+
+def test_every_sensitive_place_is_covered_even_without_the_labels_no():
+    """Reading a value needs the "No" of "Ticaret Sicil No"; hiding one does not."""
+    words = [w("Ticaret", 300, 400), w("Sicil", 510, 400, 120), w("No", 640, 400, 60),
+             w("Ticaret", 300, 800), w("Sicil", 510, 800, 120), w("4711", 900, 800, 100)]
+    t = label_template("Ticaret Sicil No")
+    t.variables[0].sections[0] = replace(t.variables[0].sections[0], sensitive=True)
+    areas = sensitive_regions(t, 1, blank, LabelEngine(words))[0]
+    assert len(areas) == 2
+    assert areas[1][0] <= 900 and areas[1][1] <= 800
+    assert areas[1][2] >= 1000 and areas[1][3] >= 840
 
 
 def test_page_words_are_read_once_per_page_for_every_label_section():

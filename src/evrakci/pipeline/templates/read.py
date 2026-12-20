@@ -364,7 +364,8 @@ def sensitive_regions(
                 except TemplateError:
                     labels = list(section.anchor.labels)
                 search = mm_box_to_pixels(section.box_mm, page.size)
-                places = (label_places(lines[index], labels, search, template.equivalents)
+                places = (label_places(lines[index], labels, search, template.equivalents,
+                                       strict_end=False)
                           if labels and search else [])
                 regions = [value_region(match, section.anchor, page.size) for match in places]
             except Exception:  # noqa: BLE001 - the area is unknown: the page is withheld

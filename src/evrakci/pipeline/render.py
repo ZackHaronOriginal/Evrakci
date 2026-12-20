@@ -7,13 +7,15 @@ from pathlib import Path
 import pypdfium2 as pdfium
 from PIL import Image
 
+from evrakci.pipeline.papersize import paper_scale
 from evrakci.pipeline.pdfium_lock import PDFIUM_LOCK
 
 DPI = 300
 
-# Set in a rendered page's `info` when the page is one scanned image whose resolution tag is
-# wrong: how many times larger than the scan's own pixels the page was rendered. OCR reads
-# such pages at the scan's size (see TesseractEngine); crops keep the mark.
+# Set in a rendered page's `info` when the page is impossibly long, one scanned image, and its
+# paper size could not be told (see papersize): how many times larger than the scan's own
+# pixels the page was rendered. OCR reads such pages at the scan's size (see TesseractEngine);
+# crops keep the mark.
 OVERSAMPLED = "evrakci_oversampled"
 _LONGEST_PAGE_MM = 500  # A3 is 420 mm long; a document page longer than this has a wrong tag
 _SCAN_COVER = 0.8  # the image covers at least this share of the page
@@ -21,10 +23,8 @@ _MIN_OVERSAMPLE = 1.2
 
 
 def _oversample(page: pdfium.PdfPage, dpi: int) -> float | None:
-    """How much `dpi` oversamples the page's scan image, when the page size is impossible.
-
-    Phone and copier scans often store a 300 dpi image tagged 96 dpi; the page then claims to
-    be about 656 mm long and renders its text three times too large for OCR."""
+    """How much `dpi` oversamples the page's scan image, when the page size is impossible: its
+    text then renders too large for OCR."""
     width, height = page.get_size()
     if max(width, height) / 72 * 25.4 <= _LONGEST_PAGE_MM:
         return None
@@ -44,8 +44,11 @@ def _oversample(page: pdfium.PdfPage, dpi: int) -> float | None:
 
 
 def _render(page: pdfium.PdfPage, dpi: int) -> Image.Image:
-    image = page.render(scale=dpi / 72, grayscale=True).to_pil().convert("L")
-    factor = _oversample(page, dpi)
+    """The page at `dpi` of its paper size, so that millimetres on the image are millimetres
+    on paper even when the scan's resolution tag is wrong (see papersize)."""
+    paper = paper_scale(page)
+    image = page.render(scale=dpi / 72 * paper, grayscale=True).to_pil().convert("L")
+    factor = _oversample(page, dpi) if paper == 1.0 else None
     if factor is not None:
         image.info[OVERSAMPLED] = factor
     return image
@@ -94,6 +97,16 @@ class PageRenderer:
         if rotation % 360:
             image = image.rotate(-(rotation % 360), expand=True, fillcolor=255)
         return image
+
+    def paper_scale(self, index: int) -> float:
+        """See `papersize.paper_scale`: multiply by its inverse to go from pixels of `render`
+        to pixels of the size the file states."""
+        with PDFIUM_LOCK:
+            page = self._pdf[index]
+            try:
+                return paper_scale(page)
+            finally:
+                page.close()
 
 
 def mm_box_to_pixels(

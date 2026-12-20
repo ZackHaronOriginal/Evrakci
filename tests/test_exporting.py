@@ -262,14 +262,15 @@ def test_no_sensitive_section_passes_no_blank(tmp_path):
 
 
 @needs_tesseract
-def test_export_keeps_a_sensitive_value_out_of_the_searchable_text(tmp_path):
+@pytest.mark.parametrize("tag", [300, 96])  # 96: a wrong tag, the page claims 656 x 928 mm
+def test_export_keeps_a_sensitive_value_out_of_the_searchable_text(tmp_path, tag):
     from fakes import a4_300, page_text
 
     from evrakci.pipeline.ocr.tesseract import default_engine
 
     page = a4_300([("Örnek Kayıt Şişli 2026", (20, 30)), ("Parola: Kasımpatı 98765", (20, 60)),
                    ("Defter Merkez 4321", (20, 90))])
-    pdf = make_pdf(tmp_path / "in.pdf", [page], dpi=300)
+    pdf = make_pdf(tmp_path / "in.pdf", [page], dpi=tag)
     store = JobStore(tmp_path / "jobs")
     job = store.create_job("İş", [pdf])
     job.apply_template(job.ordered_page_ids(), "t1")

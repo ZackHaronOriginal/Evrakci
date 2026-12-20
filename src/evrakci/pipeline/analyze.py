@@ -9,6 +9,7 @@ from pathlib import Path
 import pypdfium2 as pdfium
 import zxingcpp
 
+from evrakci.pipeline.papersize import LONGEST_PLAIN_MM, paper_size
 from evrakci.pipeline.pdfium_lock import PDFIUM_LOCK
 from evrakci.pipeline.separator import is_separator_payload
 
@@ -97,6 +98,12 @@ def read_page_sizes(path: Path) -> list[tuple[float, float]]:
         for index in range(total):
             with PDFIUM_LOCK:  # per page, so thumbnail threads can render in between
                 width, height = pdf.get_page_size(index)
+                if max(width, height) * _PT_MM > LONGEST_PLAIN_MM:  # perhaps a wrong tag
+                    page = pdf[index]
+                    try:
+                        width, height = paper_size(page)
+                    finally:
+                        page.close()
             sizes.append((_mm(width), _mm(height)))
         return sizes
     except pdfium.PdfiumError as error:
@@ -117,7 +124,7 @@ def analyze_pdf(path: Path, progress: Callable[[int, int], None] | None = None) 
                 with PDFIUM_LOCK:  # per page, so thumbnail threads can render in between
                     page = pdf[index]
                     try:
-                        width, height = (_mm(side) for side in page.get_size())
+                        width, height = (_mm(side) for side in paper_size(page))
                         bitmap = page.render(scale=_RENDER_DPI / 72, grayscale=True)
                         image = bitmap.to_pil().convert("L")
                     finally:

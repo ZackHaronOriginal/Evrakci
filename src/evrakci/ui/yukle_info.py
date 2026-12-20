@@ -162,6 +162,7 @@ def scan_profile(path: Path) -> ScanProfile | None:
         import pypdfium2 as pdfium
         import pypdfium2.raw as raw
 
+        from evrakci.pipeline.papersize import paper_scale, paper_size
         from evrakci.pipeline.pdfium_lock import PDFIUM_LOCK
 
         with PDFIUM_LOCK:
@@ -169,7 +170,7 @@ def scan_profile(path: Path) -> ScanProfile | None:
             try:
                 page = pdf[0]
                 try:
-                    size = page.get_size()
+                    size, paper = paper_size(page), paper_scale(page)
                     images = [o.get_metadata() for o in page.get_objects(
                         filter=[raw.FPDF_PAGEOBJ_IMAGE])]
                 finally:
@@ -181,7 +182,7 @@ def scan_profile(path: Path) -> ScanProfile | None:
     if not images:
         return None
     meta = max(images, key=lambda m: m.width * m.height)
-    dpi = round(max(meta.horizontal_dpi, meta.vertical_dpi) / 10) * 10 or 0
+    dpi = round(max(meta.horizontal_dpi, meta.vertical_dpi) / paper / 10) * 10 or 0
     if meta.colorspace == _RGB or meta.colorspace == _CMYK:
         mode = "renkli"
     elif meta.bits_per_pixel == 1:

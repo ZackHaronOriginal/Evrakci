@@ -173,3 +173,15 @@ The scanner's own text layer is poor on Turkish letters, so it serves only as a 
 reference. Labels for the label test came from a separate high-confidence read at another
 resolution. Export OCR (OCRmyPDF) already reads at the image's own pixels and needed no
 change. The generated-crop benchmark above reads the same with these changes.
+
+## Paper size of wrongly tagged scans (2026-12-20)
+
+Supersedes the `OVERSAMPLED` handling above for pages whose paper size can be told.
+`papersize.paper_scale` looks at pages that claim to be longer than 310 mm (and are not A3)
+and are one picture tagged under 150 dpi. It takes the first usual scan resolution that makes
+the picture an A4 page, else 300 dpi. Rendering, page sizes, the scan profile and the OCR
+compare tool use that size, so template millimetres are millimetres on paper. "Hassas alan"
+boxes are converted back to the size the file states before the text layer is written.
+
+Templates drawn on such scans before this change hold millimetres about three times too large
+and must be drawn again.

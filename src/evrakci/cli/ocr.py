@@ -31,6 +31,7 @@ from evrakci.pipeline.ocr.tesseract import (
     verify_tessdata,
 )
 from evrakci.pipeline.ocr.textlayer import add_text_layer
+from evrakci.pipeline.papersize import paper_scale
 
 _DPI = 300
 _TUR_BEST_URL = TUR_BEST_URL
@@ -98,7 +99,8 @@ class _Pages:
             try:
                 page = pdf[number - 1]
                 try:
-                    bitmap = page.render(scale=_DPI / 72, grayscale=True)
+                    bitmap = page.render(scale=_DPI / 72 * paper_scale(page),
+                                         grayscale=True)
                     _RENDERED[key] = bitmap.to_pil().convert("L")
                 finally:
                     page.close()

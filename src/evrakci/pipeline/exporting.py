@@ -5,6 +5,7 @@ The command line and the window both call `export_job`, so they always do the sa
 
 from __future__ import annotations
 
+import math
 import os
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -296,11 +297,22 @@ def _sensitive_areas(job: Job, item: ExportItem, templates: Mapping[str, Templat
         try:
             with PageRenderer(path) as pages:
                 areas = sensitive_regions(template, count, pages.render, engine, lists)
+                areas = {index: _on_stated_size(boxes, pages.paper_scale(index))
+                         for index, boxes in areas.items()}
         except Exception:  # noqa: BLE001 - the file cannot be rendered: no area is known
             areas = {}
         areas = {index: areas.get(index) for index in own}  # anything missing is unknown
     areas.update(dict.fromkeys(foreign))
     return areas
+
+
+def _on_stated_size(boxes: list | None, paper: float) -> list | None:
+    """Boxes in pixels of the page at its paper size, in pixels of the size the file states
+    (where the text layer is written), rounded outwards so that nothing is left uncovered."""
+    if boxes is None or paper == 1.0:
+        return boxes
+    return [(math.floor(x0 / paper), math.floor(y0 / paper),
+             math.ceil(x1 / paper), math.ceil(y1 / paper)) for x0, y0, x1, y1 in boxes]
 
 
 def _index_reason(error: Exception, out_dir: Path) -> str:

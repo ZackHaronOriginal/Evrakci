@@ -8,7 +8,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from evrakci.pipeline.templates.model import pattern_names
-from evrakci.pipeline.templates.values import VariableValue
+from evrakci.pipeline.templates.values import VariableValue, nothing_read
 
 MAX_LENGTH = 120
 # Windows' classic path limit, with a little room; ".pdf.gecici" is the text-layer temp file.
@@ -116,7 +116,7 @@ def build_name_kept(
                 problems.append(f"zorunlu değer {reason}: {variable}")
             elif raw:
                 checks.append(f"dosya adına uygun değil: {variable}")
-            elif value is not None and value.flagged:
+            elif value is not None and value.flagged and not nothing_read(value):
                 checks.append(f"okunamadı: {variable}")
         cleaned[variable] = text
         # Markers keep each value's own place through the separator clean-up.

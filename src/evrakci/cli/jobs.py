@@ -48,7 +48,7 @@ from evrakci.pipeline.plan import (
 )
 from evrakci.pipeline.render import render_page
 from evrakci.pipeline.review import needs_reading, store_reading
-from evrakci.pipeline.runs import failed_text, read_pages, read_runs
+from evrakci.pipeline.runs import failed_text, read_pages, read_runs, voted_values
 from evrakci.pipeline.select import (
     FARKLI_BY,
     FARKLI_REFERENCE,
@@ -802,7 +802,7 @@ def _read_one(args, store, job, document, template_id, templates, engine) -> str
         record_read_error(job, document, template_id, template)
         return f": {template}"
     try:
-        values = read_document(
+        values = voted_values(job, template, document, lists_of(templates)) or read_document(
             template, len(document.page_ids), _document_pages(store, job, document), engine,
             lists_of(templates),
         )

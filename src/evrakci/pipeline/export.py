@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
@@ -13,6 +14,7 @@ from evrakci.pipeline.cuts import (
     document_template,
 )
 from evrakci.pipeline.job import UNCERTAIN_REASONS, Job, parse_page_id
+from evrakci.pipeline.mentions import name_base
 from evrakci.pipeline.naming import FORBIDDEN, build_name_kept, unique_names
 from evrakci.pipeline.templates.label_lists import lists_of
 from evrakci.pipeline.templates.model import (
@@ -21,9 +23,11 @@ from evrakci.pipeline.templates.model import (
     pattern_names,
     template_revision,
 )
+from evrakci.pipeline.templates.values import VariableValue, nothing_read
 
 NOTE_INVALID = "Geçersiz karakter silindi"
 NOTE_SHORTENED = "Dosya adı kısaltıldı (klasör yolu uzun)"
+NOTHING_READ = "hiçbir değer okunamadı"
 CHECK_SUBFOLDER = "Kontrol gerekenler"  # subfolder of the export folder for documents to check
 # Checks added while the text layer is made, followed by ": sayfa 2, 3".
 CHECK_SENSITIVE_MISSING = "Hassas alan bulunamadı"  # the page's text layer is left out
@@ -124,6 +128,18 @@ def plan_export(job: Job, templates: Mapping[str, Template | None]) -> list[Expo
     return items
 
 
+def _name_parts(template: Template, by_name: dict[str, VariableValue]) -> dict:
+    """The values as the file name uses them: a firm name with "Ekleri kaldır" ticked without
+    its legal form and branch ("LİMİTED ŞİRKETİ ÖRNEKKÖY ŞUBESİ"). Only the name: the value,
+    the index and grouping keep the whole name."""
+    parts = dict(by_name)
+    for variable in template.variables:
+        value = parts.get(variable.name)
+        if variable.firm_name and variable.strip_suffixes and value and not value.flagged:
+            parts[variable.name] = dataclasses.replace(value, value=name_base(value.value))
+    return parts
+
+
 def _lost_character(item: ExportItem, template) -> bool:
     """A value of the pattern held a character Windows does not allow (the name drops it)."""
     if template is None or not item.template_name or not template.filename_pattern:
@@ -154,7 +170,8 @@ def _apply_template(item: ExportItem, job: Job, document: Document, template,
         v.name: by_name[v.name].value if v.name in by_name else "" for v in template.variables
     }
     required = {v.name for v in template.variables if v.required}
-    name, checks, keep = build_name_kept(template.filename_pattern, by_name, required)
+    name, checks, keep = build_name_kept(template.filename_pattern,
+                                         _name_parts(template, by_name), required)
     in_pattern = set(checks)
     # Required or unsure variables outside the pattern still need a look.
     for variable in template.variables:
@@ -167,8 +184,11 @@ def _apply_template(item: ExportItem, job: Job, document: Document, template,
             name = None
         elif value is None:  # added to the template after this document was read
             checks.append(f"okunmadı: {variable.name}")
-        elif value.flagged and f"okunamadı: {variable.name}" not in in_pattern:
+        elif (value.flagged and f"okunamadı: {variable.name}" not in in_pattern
+              and not nothing_read(value)):
             checks.append(f"okunamadı: {variable.name}")
+    if by_name and all(nothing_read(value) for value in by_name.values()):
+        checks.append(NOTHING_READ)
     item.checks.extend(checks)
     if not template.filename_pattern.strip():
         item.checks.append("dosya adı kalıbı yok")

@@ -3,7 +3,7 @@ from fakes import job_from_kinds
 from evrakci.pipeline.cuts import compute_documents, record_values
 from evrakci.pipeline.export import plan_export
 from evrakci.pipeline.templates.model import Template
-from evrakci.pipeline.templates.values import VariableValue
+from evrakci.pipeline.templates.values import SectionReading, VariableValue
 
 
 def ok(text):
@@ -12,6 +12,11 @@ def ok(text):
 
 def unsure(suggestion=""):
     return VariableValue("", 0.0, None, True, suggestion)
+
+
+def unclear():
+    """Something was read, too unsure to use."""
+    return VariableValue("", 0.0, None, True, "", (SectionReading(0, "A8?", 0.2),))
 
 
 def make_template():
@@ -33,7 +38,7 @@ def test_plan_names_and_checks():
     record_values(job, docs[0], "t1", {k_no: ok("101"), k_unvan: ok("Örnek"), k_not: unsure()})
     record_values(job, docs[1], "t1", {k_no: unsure("102"), k_unvan: ok("Başka")})
     record_values(job, docs[2], "t1", {k_no: ok("101"), k_unvan: ok("örnek")})  # clash
-    record_values(job, docs[3], "t1", {k_no: ok("103"), k_unvan: unsure()})
+    record_values(job, docs[3], "t1", {k_no: ok("103"), k_unvan: unclear()})
     items = plan_export(job, {"t1": t})
     assert [i.name for i in items] == [
         "101_Örnek",
@@ -43,7 +48,7 @@ def test_plan_names_and_checks():
         "belge_005",
         "belge_006",
     ]
-    assert items[0].checks == ["okunamadı: Not"]
+    assert items[0].checks == []  # nothing read for an optional value: not on the document
     # "Not" was never read for document 2 (added later): marked, never silently empty.
     assert items[1].checks == ["zorunlu değer eksik: Kayıt No", "okunmadı: Not"]
     assert items[3].checks == ["okunamadı: Ünvan", "okunmadı: Not"]

@@ -294,6 +294,15 @@ line: `evrakci is kesim-onayla <id> 57`); the next split will not flag it again.
 reordered. In the Gruplama… settings, **Kaldırılacak ekler** (suffixes such as "ŞUBESİ",
 "LTD. ŞTİ.") are removed from the stored value of the variables that have **Ekleri kaldır**
 ticked.
+For a firm-name variable with **Ekleri kaldır** ticked, the file name also leaves out the legal
+form ("LİMİTED ŞİRKETİ", "A.Ş.") and the branch after it (`1234 - ÖRNEK GIDA SANAYİ`); the value
+and index.xlsx keep the whole name.
+
+The values of a document grouped by content are the vote of its pages: a firm's name and number
+may stand on any page, not on its first. A long name is read a little differently on each page;
+readings that start alike count as one name, and the name of most pages wins. An unsure reading
+backs a sure one of the same text. An optional value read on no page (an old name, say) is not on
+the document and needs no check.
 
 ![Suffixes to remove](docs/screenshots/label-reading/sablonlar-gruplama-ekler.png)
 

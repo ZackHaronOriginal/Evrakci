@@ -50,13 +50,20 @@ class VariableValue:
     edited: bool = False
 
 
+def nothing_read(value: VariableValue) -> bool:
+    """No text at all was read for the value: its label is on no page (an optional variable,
+    such as an old name, that the document simply does not have), or nothing could be read."""
+    return (value.flagged and not value.suggestion and not value.value
+            and not any(r.text for r in value.readings))
+
+
 def value_level(value: VariableValue | None) -> str:
     """Güven level of a value: "emin", "orta", "kontrol", "okunamadi" or "okunmadi" (None)."""
     if value is None:
         return "okunmadi"
     if not value.flagged:
         return "emin" if value.edited or value.confidence >= EMIN_AT else "orta"
-    if not value.suggestion and not value.value and not any(r.text for r in value.readings):
+    if nothing_read(value):
         return "okunamadi"
     return "kontrol"
 

@@ -248,6 +248,15 @@ işaretlenir. Belirsiz bir kesimi doğruysa **Kontrol**'de sağ tık menüsünde
 işaretlenmez. Sayfalar hiçbir zaman yeniden sıralanmaz. Gruplama… ayarlarında **Kaldırılacak
 ekler** ("ŞUBESİ", "LTD. ŞTİ." gibi), **Ekleri kaldır** işaretli değişkenlerin saklanan
 değerinden çıkarılır.
+Firma adı olan bir değişkende **Ekleri kaldır** işaretliyse dosya adına ünvan, şirket türü
+("LİMİTED ŞİRKETİ", "A.Ş.") ve ardından gelen şube kısmı olmadan yazılır
+(`1234 - ÖRNEK GIDA SANAYİ`); değer ve index.xlsx tam ünvanı tutar.
+
+İçerikle gruplanan bir belgenin değerleri, sayfalarının oyudur: firmanın adı ve numarası ilk
+sayfada değil herhangi bir sayfada olabilir. Aynı ünvan her sayfada biraz farklı okunur; aynı
+başlayan okumalar tek ad sayılır ve en çok sayfanın adı kazanır. Emin olunmayan bir okuma, aynı
+metni okuyan emin bir okumayı destekler. Hiçbir sayfada okunmayan isteğe bağlı bir değer (örneğin
+eski ünvan) belgede yoktur; kontrol gerektirmez.
 
 ![Kaldırılacak ekler](docs/screenshots/label-reading/sablonlar-gruplama-ekler.png)
 

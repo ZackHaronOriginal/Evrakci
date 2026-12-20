@@ -12,6 +12,7 @@ Pure text work: nothing is read here.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 
 from evrakci.pipeline.templates.keys import bounded_distance, compare_key
@@ -29,6 +30,57 @@ HEAD = 10  # these first ones must be exact: the start is what tells two firms a
 OFF_SHARE = 0.15  # of the name's length: how far the whole name may be off
 SHORT_WORDS = 2  # a shortened name keeps at least this many of the first words
 LEGAL_FORMS = (("LİMİTED", "LTD"), ("ANONİM", "AŞ"))  # in full, shortened
+
+
+_FORM_WORDS = ("ŞİRKETİ", "ŞİRKET", "ŞTİ")  # a firm name ends at its legal form
+_FORM_STARTS = ("LİMİTED", "LTD", "ANONİM", "KOLLEKTİF", "KOMANDİT")  # which starts with these
+_BRANCH = "ŞUBESİ"
+_SHORT_AS = re.compile(r"A\.?Ş\.?,?")  # "A.Ş.": the whole legal form in one word
+BRANCH_WORDS = 3  # the place of a branch: at most this many words between the form and ŞUBESİ
+
+
+def _word_is(word: str, wanted: str) -> bool:
+    key = compare_key(word, ())
+    return key == wanted or (len(wanted) >= 6 and bounded_distance(key, wanted, 1) <= 1)
+
+
+def _form_at(words: Sequence[re.Match]) -> int | None:
+    """The index of the word that ends a firm name's legal form, if any."""
+    return next((i for i, word in enumerate(words)
+                 if any(_word_is(word.group(), form) for form in _FORM_WORDS)
+                 or _SHORT_AS.fullmatch(word.group())), None)
+
+
+def has_legal_form(text: str) -> bool:
+    return _form_at(list(re.finditer(r"\S+", text))) is not None
+
+
+def name_end(text: str) -> str:
+    """A firm name as read, cut where it ends: after its legal form ("LİMİTED ŞİRKETİ",
+    "LTD. ŞTİ.", "A.Ş.") and a branch that follows it ("ÖRNEKKÖY ŞUBESİ"). What a label's
+    line holds after that is the next field (an address). A name with no legal form is kept."""
+    words = list(re.finditer(r"\S+", text))
+    at = _form_at(words)
+    if at is None:
+        return text
+    last = next((word for word in words[at + 1:at + 2 + BRANCH_WORDS]
+                 if _word_is(word.group(), _BRANCH)), words[at])
+    return text[:last.end()].rstrip(" ,;:")
+
+
+def name_base(text: str) -> str:
+    """A firm name without its legal form and what follows it (a branch): "ALFA ÖRNEK GIDA"
+    for "ALFA ÖRNEK GIDA LİMİTED ŞİRKETİ ÖRNEKKÖY ŞUBESİ". A name with no legal form, or
+    nothing before it, is kept."""
+    words = list(re.finditer(r"\S+", text))
+    at = _form_at(words)
+    if at is None:
+        return text
+    if not _SHORT_AS.fullmatch(words[at].group()):
+        while at > 0 and any(_word_is(words[at - 1].group(), start) for start in _FORM_STARTS):
+            at -= 1
+    base = text[:words[at].start()].rstrip(" ,;:-|")
+    return base or text
 
 
 def page_text_key(lines: Sequence[Line], equivalents: Sequence[tuple[str, str]]) -> str:

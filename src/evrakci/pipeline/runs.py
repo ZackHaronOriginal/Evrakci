@@ -35,13 +35,16 @@ from evrakci.pipeline.firms import (
     link_firms,
     place,
     role_key,
+    same_spelling,
 )
 from evrakci.pipeline.job import STAFF_REASONS, GroupMark, Job, parse_page_id
 from evrakci.pipeline.mentions import (
     MENTIONS,
     find_names,
+    has_legal_form,
     mention_value,
     mentioned_names,
+    name_end,
     page_text_key,
 )
 from evrakci.pipeline.ocr.engine import EngineUnavailable, OcrEngine
@@ -65,6 +68,7 @@ __all__ = [
     "read_pages",
     "read_runs",
     "vote",
+    "voted_values",
 ]
 
 
@@ -640,10 +644,60 @@ def _best(readings: list[SectionReading]) -> SectionReading:
     return max(readings, key=lambda r: r.confidence)
 
 
+NAME_LETTERS = 20  # a firm name read shorter than this is a word of the text, not the name
+NAME_SHARE = 0.7  # the shown spelling is at least this long, of the longest of its name
+
+
+def _prefix_gap(a: str, b: str) -> float:
+    """How far two readings of one name are apart, over the part both have (one may be cut)."""
+    common = min(len(a), len(b))
+    return distance(a[:common], b[:common]) / common
+
+
+def _vote_name(texts: Mapping[str, list[SectionReading]]) -> tuple[VariableValue, int] | None:
+    """A firm name read on many pages, each time a little differently, cut off by a line end
+    or run on into the next field: readings that start alike are one name. The name of most
+    pages wins; it is shown in the spelling closest to all its others (an OCR slip is rarely
+    made twice), among the long ones that end in a legal form, if any do, cut where the name
+    ends. None when no reading is long enough to be a name: the plain vote decides."""
+    names: list[list[tuple[str, SectionReading]]] = []
+    for readings in texts.values():
+        for reading in readings:
+            text = name_end(reading.text)
+            key = compare_key(text, ())
+            if len(key) < NAME_LETTERS:
+                continue
+            entry = (key, dataclasses.replace(reading, text=text))
+            group = next((g for g in names if same_spelling(key, g[0][0])), None)
+            if group is None:
+                names.append([entry])
+            else:
+                group.append(entry)
+    if not names:
+        return None
+    names.sort(key=len, reverse=True)
+    support = len(names[0])
+    if len(names) > 1 and len(names[1]) == support:
+        best = max((r for g in names if len(g) == support for _, r in g),
+                   key=lambda r: r.confidence)
+        return VariableValue("", 0.0, None, True, best.text, ()), support
+    group = names[0]
+    formed = [item for item in group if has_legal_form(item[1].text)] or group
+    longest = max(len(key) for key, _ in formed)
+    shown = min((item for item in formed if len(item[0]) >= NAME_SHARE * longest),
+                key=lambda item: (sum(_prefix_gap(item[0], other) for other, _ in group),
+                                  -item[1].confidence))[1]
+    section = shown.section if shown.section >= 0 else None
+    return VariableValue(shown.text, mean(r.confidence for _, r in group), section, False, "",
+                         tuple(r for _, r in group)), support
+
+
 def _vote_variable(template: Template, values: list[VariableValue],
-                   strip: bool = False, shapes: Sequence[str] = ()) -> Vote | None:
+                   strip: bool = False, shapes: Sequence[str] = (),
+                   name: bool = False) -> Vote | None:
     texts: dict[str, list[SectionReading]] = {}  # comparison key -> unflagged readings
     flagged: list[SectionReading] = []
+    unsure: Counter[str] = Counter()  # comparison key -> flagged readings of it
     of = 0
     # Readings that fit no shape do not count when one does (spec 2026-12-17 section 5.2).
     fitting = any(not v.flagged and v.value and matches(v.value, shapes) for v in values)
@@ -659,6 +713,7 @@ def _vote_variable(template: Template, values: list[VariableValue],
                     best = dataclasses.replace(
                         best, text=strip_suffix(best.text, template.strip_suffixes))
                 flagged.append(best)
+                unsure[compare_key(best.text, template.equivalents)] += 1
         elif value.value:
             of += 1
             if fitting and not matches(value.value, shapes):
@@ -681,12 +736,21 @@ def _vote_variable(template: Template, values: list[VariableValue],
     if not texts:
         best = _best(flagged)
         return Vote(VariableValue("", 0.0, None, True, best.text, (best,)), 0, of)
-    ranked = sorted(texts.items(), key=lambda item: -len(item[1]))
+    if name:
+        named = _vote_name(texts)
+        if named is not None:
+            return Vote(named[0], named[1], of)
+
+    def count(item: tuple[str, list[SectionReading]]) -> int:
+        # an unsure reading of the same text backs a sure one (never wins by itself)
+        return len(item[1]) + unsure[item[0]]
+
+    ranked = sorted(texts.items(), key=lambda item: -count(item))
     candidates = tuple(SectionReading(r.section, r.text, _best(rs).confidence)
                        for r, rs in ((shown(rs), rs) for _, rs in ranked))
-    top, support = ranked[0][1], len(ranked[0][1])
-    if len(ranked) > 1 and len(ranked[1][1]) == support:
-        tied = (shown(rs) for _, rs in ranked if len(rs) == support)
+    top, support = ranked[0][1], count(ranked[0])
+    if len(ranked) > 1 and count(ranked[1]) == support:
+        tied = (shown(item[1]) for item in ranked if count(item) == support)
         best = max(tied, key=lambda r: r.confidence)
         return Vote(VariableValue("", 0.0, None, True, best.text, candidates), support, of)
     winner = shown(top)
@@ -707,10 +771,28 @@ def vote(template: Template, page_values: Sequence[Mapping[str, VariableValue]])
         # judged by the shapes as they are now: shapes are not in the revision (section 5.2)
         values = [judge_value(template, variable, pv[variable.key], flag_misfits=False)
                   for pv in page_values if variable.key in pv]
-        outcome = _vote_variable(template, values, variable.strip_suffixes, variable.shapes)
+        outcome = _vote_variable(template, values, variable.strip_suffixes, variable.shapes,
+                                 variable.firm_name)
         if outcome is not None:
             result[variable.key] = outcome
     return result
+
+
+def voted_values(job: Job, template: Template, document: Document,
+                 lists=None) -> dict[str, VariableValue] | None:
+    """A document whose pages were read one by one (content grouping) with the template as it
+    is now: the vote of those pages, one value per variable (nothing read: flagged, empty).
+    None when no page of it was: the document is read as a whole (`read_document`), whose
+    sections are on its first pages, while a firm's file says its name and numbers anywhere."""
+    source = (template.id, template_revision(template, lists))
+    pages = [job.page_values[pid] for pid in document.page_ids
+             if job.page_value_sources.get(pid) == source and pid in job.page_values]
+    if not pages:
+        return None
+    values = {key: outcome.value for key, outcome in vote(template, pages).items()}
+    for variable in template.variables:
+        values.setdefault(variable.key, VariableValue("", 0.0, None, True, "", ()))
+    return values
 
 
 @dataclass(frozen=True)

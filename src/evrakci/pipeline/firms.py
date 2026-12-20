@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from evrakci.pipeline.templates.keys import bounded_distance, compare_key, distance
 
 __all__ = ["BRIDGE", "NEAR_MISS", "TWO_KEYS", "FirmLinks", "PageKeys", "Placement", "RoleValue",
-           "key_limit", "link_firms", "place", "role_key"]
+           "key_limit", "link_firms", "place", "role_key", "same_spelling"]
 
 TWO_KEYS = "Bu sayfada iki firmanın anahtarı var"
 BRIDGE = "Bu sayfa iki firmayı birleştiriyor"
@@ -511,6 +511,11 @@ def _gap(names: Sequence[str], voted: Sequence[str]) -> int | None:
 def _start_alike(names: Sequence[str], voted: Sequence[str]) -> bool:
     return any(min(len(a), len(b)) >= START and distance(a[:START], b[:START]) <= START_OFF
                for a in names for b in voted)
+
+
+def same_spelling(a: str, b: str) -> bool:
+    """Two readings that start alike: one name, spelled a little differently."""
+    return _start_alike([a], [b])
 
 
 def _neighbours(firms: list[int | None], first: int, last: int) -> tuple[int | None, int | None]:

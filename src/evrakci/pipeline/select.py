@@ -302,7 +302,8 @@ def guven_findings(job: Job, templates: Mapping[str, Template | None]) -> list[F
             for variable in template.variables:
                 value = values.get(variable.key)
                 level = value_level(value)
-                if level == "emin":
+                # an optional value with nothing read is not on the document (as export says)
+                if level == "emin" or (level == "okunamadi" and not variable.required):
                     continue
                 source = box_section(value) if value is not None else None
                 page = value_page(template, variable.key, source, size)

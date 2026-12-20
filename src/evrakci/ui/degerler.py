@@ -46,7 +46,7 @@ from evrakci.pipeline.review import (
     revert_value,
     store_reading,
 )
-from evrakci.pipeline.runs import VoteLine, document_vote
+from evrakci.pipeline.runs import VoteLine, document_vote, voted_values
 from evrakci.pipeline.templates.label_lists import lists_of
 from evrakci.pipeline.templates.model import Template, template_revision
 from evrakci.pipeline.templates.read import read_document
@@ -1922,8 +1922,9 @@ class DegerlerScreen(QWidget):
                     return render_page(files[batch_id], page, rotations.get(pid, 0))
 
                 try:
-                    values = read_document(template, len(document.page_ids), page_image, engine,
-                                           lists)
+                    values = (voted_values(job, template, document, lists)
+                              or read_document(template, len(document.page_ids), page_image,
+                                               engine, lists))
                     results.append((document, template_id, values, None,
                                     template_revision(template, lists)))
                 except (EngineUnavailable, OSError, pdfium.PdfiumError) as error:

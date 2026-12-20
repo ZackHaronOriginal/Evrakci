@@ -1,5 +1,5 @@
 from evrakci.pipeline.naming import build_name, safe_filename, unique_names
-from evrakci.pipeline.templates.read import VariableValue
+from evrakci.pipeline.templates.read import SectionReading, VariableValue
 
 
 def ok(text):
@@ -34,11 +34,18 @@ def test_required_missing_gives_none():
     assert name is None and checks == ["zorunlu değer eksik: B"]
 
 
+def unclear():
+    """Something was read, too unsure to use."""
+    return VariableValue("", 0.0, None, True, "", (SectionReading(0, "A8?", 0.2),))
+
+
 def test_flagged_optional_left_out_and_separators_collapsed():
-    values = {"A": ok("a"), "B": unsure(), "C": ok("c")}
+    values = {"A": ok("a"), "B": unclear(), "C": ok("c")}
     assert build_name("{A}_{B}_{C}", values, set()) == ("a_c", ["okunamadı: B"])
     assert build_name("{B} - {A}", values, set()) == ("a", ["okunamadı: B"])
     assert build_name("{B}", values, set()) == ("", ["okunamadı: B"])
+    # nothing read at all: an optional value the document does not have, no check
+    assert build_name("{A}_{B}", {"A": ok("a"), "B": unsure()}, set()) == ("a", [])
 
 
 def test_values_made_safe_inside_pattern():

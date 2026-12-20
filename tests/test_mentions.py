@@ -2,7 +2,7 @@
 
 import pytest
 from PIL import Image
-from test_runs_firms import SICIL, YENI, B, groups_of, job_with, make_template, shape, val
+from test_runs_firms import SICIL, VKN, YENI, B, groups_of, job_with, make_template, shape, val
 
 from evrakci.pipeline.fastsplit import SplitOptions
 from evrakci.pipeline.firms import ALIKE, OTHER_KEY
@@ -133,13 +133,77 @@ def test_a_name_group_that_only_starts_alike_is_marked_once():
     assert groups[0].marks == {"a/1": GroupMark("benzer", ALIKE, False)}
 
 
-def test_pages_of_an_unknown_firm_are_marked_once():
+DELTA = "DELTAOVA SINAMA MADENCİLİK LİMİTED ŞİRKETİ"
+
+
+def test_a_firm_no_key_was_read_with_gets_its_own_document():
+    """A long name beside its label on two pages or more is a firm; its first page is marked."""
     template = make_template()
-    other = "DELTAOVA SINAMA MADENCİLİK LİMİTED ŞİRKETİ"
-    pages = [A1, {YENI: other}, None, names(other), {YENI: other}, B1]
+    pages = [A1, {YENI: DELTA}, None, names(DELTA), {YENI: DELTA}, B1]
     groups = groups_of(job_of(template, pages), template)
-    assert shape(groups) == [[0, 1, 2, 3, 4], [5]]
-    assert groups[0].marks == {"a/1": GroupMark("okunamadi", "", False)}
+    assert shape(groups) == [[0], [1, 2, 3, 4], [5]]
+    assert "a/1" in groups[1].marks
+    # also when the pages after it are the last
+    groups = groups_of(job_of(template, pages[:-1]), template)
+    assert shape(groups) == [[0], [1, 2, 3, 4]]
+
+
+def test_an_unknown_name_on_one_page_makes_no_document():
+    """It may be the other party of a contract."""
+    template = make_template()
+    groups = groups_of(job_of(template, [A1, {YENI: DELTA}, B1]), template)
+    assert shape(groups) == [[0, 1], [2]]
+    assert "a/1" in groups[0].marks
+
+
+def test_a_short_name_without_a_key_makes_no_document():
+    template = make_template()
+    short = {YENI: "DELTA AŞ"}
+    groups = groups_of(job_of(template, [A1, short, short, B1]), template)
+    assert shape(groups) == [[0, 1, 2], [3]]
+
+
+def test_another_name_among_the_pages_of_a_firm_without_a_key_is_that_firm():
+    template = make_template()
+    delta, old = {YENI: DELTA}, {YENI: "EPSİLON SINAMA KERESTE LİMİTED ŞİRKETİ"}
+    groups = groups_of(job_of(template, [A1, delta, old, delta, delta, B1]), template)
+    assert shape(groups) == [[0], [1, 2, 3, 4], [5]]
+
+
+def test_two_spellings_of_a_firm_without_a_key_are_one_document():
+    template = make_template()
+    first, odd = {YENI: DELTA}, {YENI: DELTA.replace("MADENCİLİK", "NAKLIYECLK")}
+    groups = groups_of(job_of(template, [A1, first, first, odd, odd, B1]), template)
+    assert shape(groups) == [[0], [1, 2, 3, 4], [5]]
+
+
+def test_keys_of_two_kinds_with_one_long_name_are_one_firm():
+    """The page that shows both the registry and the tax number is missing."""
+    template = make_template()
+    sicil, vkn = {SICIL: "1111"}, {VKN: "0000000018"}
+    job = job_of(template, [sicil, {YENI: ALFA}, sicil, vkn, vkn, B1])
+    for pid in ("a/0", "a/2", "a/3", "a/4"):
+        job.page_values[pid][MENTIONS] = mention_value((ALFA,))
+    assert shape(groups_of(job, template)) == [[0, 1, 2, 3, 4], [5]]
+
+
+def test_an_invoice_that_names_its_buyer_is_not_the_buyers():
+    """The seller's tax number stands on it, and the buyer's name only in the text."""
+    template = make_template()
+    job = job_of(template, [{VKN: "0000000018"}, A1, A1, B1])
+    job.page_values["a/0"][MENTIONS] = mention_value((ALFA,))
+    assert shape(groups_of(job, template)) == [[0], [1, 2], [3]]
+
+
+def test_keys_of_two_kinds_that_share_only_the_bank_are_two_firms():
+    template = make_template()
+    bank = "ORTAK SINAMA BANKASI ANONİM ŞİRKETİ"
+    tax = {VKN: "0000000018", YENI: BETA}
+    job = job_of(template, [A1, A1, {YENI: bank}, tax, tax])
+    for pid in ("a/1", "a/3"):
+        job.page_values[pid][MENTIONS] = mention_value((bank,))
+    groups = groups_of(job, template)
+    assert [k for g in shape(groups) for k in g] == [0, 1, 2, 3, 4] and len(groups) == 2
 
 
 def test_spellings_of_one_name_in_one_text_are_one_name():
@@ -149,9 +213,6 @@ def test_spellings_of_one_name_in_one_text_are_one_name():
     groups = groups_of(job_of(template, pages), template)
     assert shape(groups) == [[0, 1, 2, 3], [4]]
     assert groups[0].marks == {}
-
-
-VKN = "VKN"
 
 
 def test_registry_numbers_one_digit_apart_are_two_firms():

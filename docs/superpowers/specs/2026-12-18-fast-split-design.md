@@ -168,7 +168,15 @@ On the real batch only a few pages carry a readable key, so most pages were mark
   names. A firm's file often starts with such a cover letter, before any page with a key.
 - **A name without a key** whose pages lie among the pages of exactly one firm is that firm (the
   run is unbroken). Otherwise it joins the one neighbour whose name starts alike, marked
-  `benzer` once; with none, its pages are marked once, on the first.
+  `benzer` once. With none, it is a firm of its own when the name is long (20 letters or more)
+  and stands beside its label on two pages or more, with no other firm's page among them: it
+  gets its own document, marked on the first page. This changes the older rule that a name
+  without a key never makes a document, which put whole firms into their neighbour's. Any other
+  such name (one page may be the other party of a contract) only marks its pages, once.
+- **Keys of different kinds** (one group was read with the tax number, the other with the registry
+  number) are one firm when the long name most of their pages show is the same, beside a label
+  or in the text of two pages: the page that shows both keys is missing. One mention is not
+  enough, as an invoice names its buyer; then the cut stays, marked.
 - **Numbers of up to 6 digits are compared exactly**, whatever the tolerance: two firms' registry
   numbers are often one digit apart.
 - **Two keys, one long name** (20 letters or more): one firm, usually a branch with its own

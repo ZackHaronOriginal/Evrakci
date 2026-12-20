@@ -87,7 +87,8 @@ class FirmLinks:
     # page id -> {variable: (compare key, text)} of its trusted values (keys and names)
     trusted: dict[str, dict[str, tuple[str, str]]] = field(default_factory=dict)
     mentioned: frozenset[str] = frozenset()  # pages placed only by a name in their text
-    # page id -> number of its name group, for names no key was ever read with
+    # page id -> number of its name group, for names no key was ever read with (numbered on
+    # after the firms, so that `place` can make a firm of one)
     name_groups: dict[str, int] = field(default_factory=dict)
     key_variables: dict[int, frozenset[str]] = field(default_factory=dict)  # firm -> its keys
 
@@ -188,6 +189,7 @@ NEAR_MISS = 1  # a value that breaks its rules links only this many characters o
 
 SAME_NAME = 20  # letters of a name two groups must share to be one firm
 NAME_HEAD = 10  # its first letters, exact
+NAME_PAGES = 2  # pages that must show a name before it stands for a firm by itself
 
 
 def _same_name(a: str, b: str) -> bool:
@@ -224,6 +226,60 @@ def _join_same_names(links: _Links, state: dict[str, _Page], pages: Sequence[Pag
                 known.append((ck, info.anchor))
 
 
+def _main_name(pages: Sequence[tuple[Sequence[str], Sequence[str]]]) -> list[str]:
+    """The spellings (names that start alike) of the one long name that most of these pages
+    show (each page: the names beside a label, those in its text); none when two names are on
+    as many pages, or when it only stands in the text of one: an invoice names its buyer."""
+    spellings: list[list[str]] = []
+    shown_on: list[set[int]] = []  # per name: the pages that show it
+    labelled: set[int] = set()
+    for number, (beside, in_text) in enumerate(pages):
+        for ck in (*beside, *in_text):
+            if len(ck) < SAME_NAME:
+                continue
+            at = next((i for i, known in enumerate(spellings)
+                       if _start_alike([ck], known)), None)
+            if at is None:
+                at = len(spellings)
+                spellings.append([])
+                shown_on.append(set())
+            if ck not in spellings[at]:
+                spellings[at].append(ck)
+            shown_on[at].add(number)
+            if ck in beside:
+                labelled.add(at)
+    counts = [len(its) for its in shown_on]
+    top = max(counts, default=0)
+    if counts.count(top) != 1:
+        return []
+    at = counts.index(top)
+    return spellings[at] if at in labelled or top >= NAME_PAGES else []
+
+
+def _join_other_kinds(links: _Links, state: dict[str, _Page], pages: Sequence[PageKeys],
+                      found: dict[str, list[tuple[str, int]]]) -> None:
+    """Two groups whose keys are of different kinds (one was read with a tax number, the other
+    with a registry number) are one firm when the name most of their pages show, beside its
+    label or in the text, is the same: the page that shows both keys is missing. Only the main
+    name counts, as both may name one bank."""
+    shown: dict[int, list[tuple[list[str], list[str]]]] = {}
+    for page in pages:
+        info = state[page.page_id]
+        root = links.find(info.anchor) if info.anchor is not None else None
+        if root is not None and links.keys[root]:
+            shown.setdefault(root, []).append(
+                (list(info.trusted_names.values()), [ck for ck, _node in found[page.page_id]]))
+    known: list[tuple[int, list[str]]] = []
+    for root, names in shown.items():
+        main = _main_name(names)
+        for other, theirs in known:
+            a, b = links.find(root), links.find(other)
+            if a != b and not links.keys[a].keys() & links.keys[b].keys() and any(
+                    _same_name(x, y) for x in main for y in theirs):
+                links.join(a, b)
+        known.append((root, main))
+
+
 def _look_up_mentions(links: _Links, state: dict[str, _Page], pages: Sequence[PageKeys],
                       equivalents: Sequence[tuple[str, str]]) -> None:
     """A page no trusted value placed goes to the one firm its text names. With names of
@@ -254,6 +310,7 @@ def _look_up_mentions(links: _Links, state: dict[str, _Page], pages: Sequence[Pa
         others = list({links.find(node) for _ck, node in found[page.page_id]} - {own})
         if len(others) == 1 and not links.keys[others[0]]:
             links.join(own, others[0])
+    _join_other_kinds(links, state, pages, found)
     for page in pages:
         info = state[page.page_id]
         if info.anchor is not None:
@@ -379,16 +436,19 @@ def link_firms(pages: Sequence[PageKeys], tolerance: int,
     keyed = any(links.keys.values())
     numbers: dict[int, int] = {}
     firms: dict[str, int | None] = {}
-    name_groups: dict[str, int] = {}
+    name_roots: dict[str, int] = {}
     for page in pages:
         info = state[page.page_id]
         root = links.find(info.anchor) if info.anchor is not None else None
         if root is None or (keyed and not links.keys[root]):
             firms[page.page_id] = None  # a name no key was ever read with: see `place`
             if root is not None and not info.looked_up:
-                name_groups[page.page_id] = root
+                name_roots[page.page_id] = root
             continue
         firms[page.page_id] = numbers.setdefault(root, len(numbers) + 1)
+    name_numbers = {root: len(numbers) + i
+                    for i, root in enumerate(dict.fromkeys(name_roots.values()), 1)}
+    name_groups = {pid: name_numbers[root] for pid, root in name_roots.items()}
     labels = {}
     for root, number in numbers.items():
         first = min((min(nodes) for nodes in links.keys[root].values()), default=root)
@@ -536,15 +596,46 @@ def _join_name_groups(page_ids: Sequence[str], links: FirmLinks,
     return groups
 
 
-def _sandwich(page_ids: Sequence[str], links: FirmLinks, firms: list[int | None]) -> None:
+def _name_firms(page_ids: Sequence[str], links: FirmLinks, groups: dict[int, list[int]],
+                firms: Sequence[int | None]) -> dict[int, list[int]]:
+    """The name groups that are firms of their own though no key was read with them: a long
+    name, read beside its label, on NAME_PAGES pages or more, with no other firm's page among
+    them. (A name on one page may be the other party of a contract.) As a firm's pages are one
+    unbroken run, a group whose pages lie among a larger one's is that firm under another
+    name; one that reaches into several is nobody's."""
+    found: dict[int, list[int]] = {}
+    for number, pages in sorted(groups.items(), key=lambda item: -len(item[1])):
+        names = [ck for k in pages for ck in links.trusted_names.get(page_ids[k], {}).values()]
+        host = next((other for other, its in found.items()
+                     if its[0] <= pages[0] and pages[-1] <= its[-1]), None)
+        if host is not None:
+            found[host] = sorted(found[host] + pages)
+        elif (len(pages) >= NAME_PAGES and any(len(ck) >= SAME_NAME for ck in names)
+              and all(firm is None for firm in firms[pages[0]:pages[-1] + 1])
+              and not any(its[0] < pages[-1] and pages[0] < its[-1] for its in found.values())):
+            found[number] = pages
+    # two spellings of one name, one after the other
+    last: int | None = None
+    for number in sorted(found, key=lambda n: found[n][0]):
+        if last is not None and _start_alike(
+                _voted(links, [page_ids[k] for k in found[last]]),
+                _voted(links, [page_ids[k] for k in found[number]])):
+            found[last] = found[last] + found.pop(number)
+        else:
+            last = number
+    return found
+
+
+def _sandwich(page_ids: Sequence[str], links: FirmLinks, firms: list[int | None],
+              named: frozenset[str] = frozenset()) -> None:
     """Between two pages of firm X, every page belongs to X unless a trusted key of another
-    firm stands between them."""
+    firm stands between them, or one of the pages `named` that make a firm by its name."""
     open_: dict[int, int] = {}  # firm -> its last page index not closed by another firm's key
     for j, pid in enumerate(page_ids):
         firm = firms[j]
         if firm is None:
             continue
-        if pid in links.strong:
+        if pid in links.strong or pid in named:
             open_ = {f: i for f, i in open_.items() if f == firm}
         i = open_.get(firm)
         if i is not None and j - i > 1:
@@ -580,20 +671,31 @@ def place(page_ids: Sequence[str], links: FirmLinks, tolerance: int) -> Placemen
         return (near[0] if len(near) == 1 else None), True
 
     together: set[str] = set()
-    for pages in groups.values():
+    left: dict[int, list[int]] = {}  # name groups like no neighbour
+    for number, pages in groups.items():
         pages = [k for k in pages if firms[k] is None]
         if len(pages) < 2:
+            if pages:
+                left[number] = pages
             continue  # one page: the neighbour rule below
         first, last = pages[0], pages[-1]
         if any(firm is not None for firm in firms[first:last + 1]):
             continue  # another firm's pages lie between: each page by itself
         firm, likeness = neighbour(_voted(links, [page_ids[k] for k in pages]), first, last)
         if firm is None:
-            together.update(page_ids[first + 1:last + 1])
+            left[number] = pages
             continue
         firms[first:last + 1] = [firm] * (last + 1 - first)
         if likeness:
             alike[page_ids[first]] = ALIKE
+    named: set[str] = set()
+    for number, pages in _name_firms(page_ids, links, left, firms).items():
+        for k in pages:
+            firms[k] = number
+        named.update(page_ids[k] for k in pages if links.trusted_names.get(page_ids[k]))
+    for pages in left.values():
+        if len(pages) > 1 and firms[pages[0]] is None:
+            together.update(page_ids[pages[0] + 1:pages[-1] + 1])
     for k, pid in enumerate(page_ids):
         names = list(links.names.get(pid, {}).values())
         if firms[k] is not None or not names or k in dropped or pid in together:
@@ -605,7 +707,7 @@ def place(page_ids: Sequence[str], links: FirmLinks, tolerance: int) -> Placemen
         firms[k] = firm
         if likeness:
             alike[pid] = ALIKE
-    _sandwich(page_ids, links, firms)
+    _sandwich(page_ids, links, firms, frozenset(named))
     return Placement(tuple(firms),
                      frozenset(pid for k, pid in enumerate(page_ids)
                                if pid in unplaced and firms[k] is None and pid not in together),

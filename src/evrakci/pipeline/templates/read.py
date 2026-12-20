@@ -364,9 +364,11 @@ def sensitive_regions(
                 except TemplateError:
                     labels = list(section.anchor.labels)
                 search = mm_box_to_pixels(section.box_mm, page.size)
-                places = (label_places(lines[index], labels, search, template.equivalents,
-                                       strict_end=False)
+                places = (label_places(lines[index], labels, search, template.equivalents)
                           if labels and search else [])
+                if places:  # looser matches only add places: one alone may be a heading
+                    places += label_places(lines[index], labels, search, template.equivalents,
+                                           strict_end=False)
                 regions = [value_region(match, section.anchor, page.size) for match in places]
             except Exception:  # noqa: BLE001 - the area is unknown: the page is withheld
                 regions = []
@@ -375,9 +377,10 @@ def sensitive_regions(
                 continue
             boxes = found.setdefault(index, [])
             for region in regions:
-                boxes.append((max(0, region[0] - pad), max(0, region[1] - pad),
-                              min(page.width, region[2] + pad),
-                              min(page.height, region[3] + pad)))
+                area = (max(0, region[0] - pad), max(0, region[1] - pad),
+                        min(page.width, region[2] + pad), min(page.height, region[3] + pad))
+                if area not in boxes:
+                    boxes.append(area)
     return found
 
 

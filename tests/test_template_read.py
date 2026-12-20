@@ -275,14 +275,23 @@ def test_label_section_reads_the_region_next_to_the_label():
 
 def test_every_sensitive_place_is_covered_even_without_the_labels_no():
     """Reading a value needs the "No" of "Ticaret Sicil No"; hiding one does not."""
-    words = [w("Ticaret", 300, 400), w("Sicil", 510, 400, 120), w("No", 640, 400, 60),
-             w("Ticaret", 300, 800), w("Sicil", 510, 800, 120), w("4711", 900, 800, 100)]
+    full = [w("Ticaret", 300, 400), w("Sicil", 510, 400, 120), w("No", 640, 400, 60)]
+    cut = [w("Ticaret", 300, 800), w("Sicil", 510, 800, 120), w("4711", 900, 800, 100)]
     t = label_template("Ticaret Sicil No")
     t.variables[0].sections[0] = replace(t.variables[0].sections[0], sensitive=True)
-    areas = sensitive_regions(t, 1, blank, LabelEngine(words))[0]
-    assert len(areas) == 2
-    assert areas[1][0] <= 900 and areas[1][1] <= 800
-    assert areas[1][2] >= 1000 and areas[1][3] >= 840
+
+    def areas(words):
+        return sensitive_regions(t, 1, blank, LabelEngine(words))[0]
+
+    def covered(words, box):
+        return any(a[0] <= box[0] and a[1] <= box[1] and a[2] >= box[2] and a[3] >= box[3]
+                   for a in areas(words))
+
+    assert covered(full + cut, (900, 800, 1000, 840))
+    # the value's place by the full label is covered, whatever else matches on the same spot
+    assert set(areas(full)) <= set(areas(full + cut))
+    # such a match alone may be a heading: the label was not found, the page is withheld
+    assert areas(cut) is None
 
 
 def test_page_words_are_read_once_per_page_for_every_label_section():

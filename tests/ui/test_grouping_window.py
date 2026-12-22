@@ -14,6 +14,7 @@ from test_sablon_window import _window as sablon_window
 
 from evrakci.pipeline.job import UNCERTAIN_REASONS, GroupMark
 from evrakci.pipeline.select import Criterion, evaluate
+from evrakci.pipeline.templates.model import Section
 from evrakci.pipeline.templates.store import TemplateStore
 from evrakci.ui.kontrol_dialogs import SelectDialog
 from evrakci.ui.main_window import MainWindow
@@ -135,6 +136,38 @@ def test_tolerance_spin_sets_the_template_and_saves(sablon):
     spin.setValue(3)
     assert sablon.template.group_tolerance == 3
     assert _saved(sablon).group_tolerance == 3
+
+
+def test_confidence_spin_sets_the_template_saves_and_undoes(sablon):
+    spin = sablon.side.grouping.confidence
+    assert spin.value() == 70 and spin.suffix() == " %"
+    steps = sablon.undo_stack.count()
+    spin.setValue(85)
+    assert sablon.template.min_confidence == 0.85
+    assert _saved(sablon).min_confidence == 0.85
+    assert sablon.undo_stack.count() == steps + 1
+    sablon.undo_stack.undo()
+    assert sablon.template.min_confidence == 0.7 and spin.value() == 70
+
+
+def test_a_template_saved_before_the_paper_size_fix_is_flagged_until_saved(sablon):
+    side = sablon.side
+    assert not side.paper_note.isVisibleTo(side)  # made now: nothing to check
+    sablon.template.paper_checked = False  # as loaded from a file of an older version
+    sablon._sync_inspector()
+    assert not side.paper_note.isVisibleTo(side)  # no box drawn yet: nothing can sit off
+    sablon.template.variable("Sicil_No").sections.append(Section(1, (10, 10, 50, 20)))
+    sablon._sync_inspector()
+    assert side.paper_note.isVisibleTo(side)
+    sablon._flush_save()  # an autosave is no look at the boxes
+    assert not _saved(sablon).paper_checked
+    sablon.save()  # "Şablonu kaydet"
+    assert _saved(sablon).paper_checked and not side.paper_note.isVisibleTo(side)
+
+
+def test_suffix_hint_names_the_file_name_cut_and_the_pattern_shows_an_example(sablon):
+    assert "şirket türü" in sablon.side.grouping.variables.toolTip()
+    assert "{Ticaret Sicil No} - {Yeni Ünvan}" in sablon.side.pattern.placeholderText()
 
 
 def test_equivalents_add_and_remove(sablon):

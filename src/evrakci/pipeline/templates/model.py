@@ -256,6 +256,9 @@ class Template:
     equivalents: list[tuple[str, str]] = field(default_factory=list)
     group_tolerance: int = DEFAULT_GROUP_TOLERANCE  # characters two key values may differ by
     strip_suffixes: list[str] = field(default_factory=list)  # "Kaldırılacak ekler"
+    # False: last saved by a version that measured a scan by its dpi tag alone, so boxes drawn
+    # on a scan with a wrong tag may sit off; Şablonlar asks for a look and "Şablonu kaydet"
+    paper_checked: bool = True
 
     def variable(self, name: str) -> Variable:
         name = _nfc(name).strip()
@@ -520,7 +523,20 @@ def template_to_dict(template: Template) -> dict:
         data["strip_suffixes"] = list(template.strip_suffixes)
     if template.group_tolerance != DEFAULT_GROUP_TOLERANCE:
         data["group_tolerance"] = template.group_tolerance
+    if template.paper_checked:
+        data["paper_checked"] = True
     return data
+
+
+PAPER_CHECK_NOTE = (
+    "Bu şablon, taramalar gerçek kâğıt boyutuyla ölçülmeden önce kaydedildi: dpi etiketi yanlış "
+    "bir taramada çizilen kutular kaymış olabilir. Kutuları bir örnekte kontrol edip Şablonu "
+    "kaydet'e basın.")
+
+
+def needs_paper_check(template: Template) -> bool:
+    """A template saved before scans were measured at their real paper size, with boxes."""
+    return not template.paper_checked and any(v.sections for v in template.variables)
 
 
 def template_from_dict(data: dict) -> Template:
@@ -553,6 +569,10 @@ def template_from_dict(data: dict) -> Template:
                                                                  "anahtar kelimeler")],
         )
         template.set_min_confidence(data.get("min_confidence", DEFAULT_MIN_CONFIDENCE))
+        paper_checked = data.get("paper_checked", False)
+        if not isinstance(paper_checked, bool):
+            raise TemplateError("Şablon dosyası bozuk: kâğıt boyutu true veya false olmalı.")
+        template.paper_checked = paper_checked
         for item in items(data["variables"], "değişkenler"):
             if not isinstance(item, dict):
                 raise TemplateError("Şablon dosyası bozuk: değişken bir nesne olmalı.")

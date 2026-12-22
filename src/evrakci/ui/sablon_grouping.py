@@ -1,5 +1,5 @@
-"""The grouping settings of a template in Şablonlar: "Benzerlik payı", "Eşdeğer ifadeler" and
-"Kaldırılacak ekler".
+"""The grouping settings of a template in Şablonlar: "Benzerlik payı", "Güven eşiği",
+"Eşdeğer ifadeler" and "Kaldırılacak ekler".
 
 They live in a small dialog opened from the inspector (the inspector's cards already fill the
 panel at 1366 x 768). Like the inspector this dialog never edits the template: it shows what it
@@ -34,6 +34,7 @@ SUFFIX_ROWS = 3  # rows the suffix list shows before it scrolls
 
 class GroupingDialog(QDialog):
     tolerance_edited = Signal(int)
+    confidence_edited = Signal(float)  # the template's min_confidence, 0.01 to 1
     equivalent_added = Signal(str, str)  # find, replace
     equivalent_removed = Signal(int)  # index in the template's list
     suffix_added = Signal(str)
@@ -68,6 +69,26 @@ class GroupingDialog(QDialog):
         tolerance.addWidget(self.tolerance_key, 1)
         tolerance.addWidget(self.tolerance)
         card.addLayout(tolerance)
+
+        confidence = QHBoxLayout()
+        confidence.setSpacing(m.size("s2"))
+        self.confidence_key = QLabel("Güven eşiği")
+        self.confidence_key.setProperty("textRole", "caption")
+        self.confidence_key.setProperty("kind", "inspector-value")
+        self.confidence_key.setWordWrap(True)
+        self.confidence = QSpinBox()
+        self.confidence.setRange(1, 100)
+        self.confidence.setSuffix(" %")
+        self.confidence.setKeyboardTracking(False)
+        self.confidence.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.confidence.setAccessibleName("Güven eşiği")
+        self.confidence.setToolTip("Okuma güveni bunun altında kalan değerler kontrol için "
+                                   "işaretlenir.")
+        self.confidence.setFixedWidth(64)
+        self.confidence_key.setBuddy(self.confidence)
+        confidence.addWidget(self.confidence_key, 1)
+        confidence.addWidget(self.confidence)
+        card.addLayout(confidence)
 
         self.list_key = QLabel("Eşdeğer ifadeler")
         self.list_key.setProperty("textRole", "caption")
@@ -142,7 +163,9 @@ class GroupingDialog(QDialog):
         self.variables.setUniformItemSizes(True)
         self.variables.setAccessibleName("Ekleri kaldır")
         self.variables.setToolTip("İşaretli değişkenlerin değerinin sonundan yukarıdaki ekler "
-                                  "çıkarılır.")
+                                  "çıkarılır. Firma adı olan bir değişkende dosya adından "
+                                  "şirket türü (A.Ş., LTD. ŞTİ. gibi) ve şube de çıkarılır; "
+                                  "saklanan değer tam kalır.")
         self.variables_key.setBuddy(self.variables)
         self.variables.setFixedHeight(m.size("row-h") * SUFFIX_ROWS)
         card.addWidget(self.variables)
@@ -165,6 +188,8 @@ class GroupingDialog(QDialog):
         self.suffix.textEdited.connect(lambda _t: self.set_error(""))
 
         self.tolerance.valueChanged.connect(self.tolerance_edited)
+        self.confidence.valueChanged.connect(
+            lambda percent: self.confidence_edited.emit(percent / 100))
         self.add.setAutoDefault(False)
         self.remove.setAutoDefault(False)
         self.add.clicked.connect(self._add)
@@ -184,11 +209,16 @@ class GroupingDialog(QDialog):
 
     def show_values(self, tolerance: int, equivalents: list[tuple[str, str]],
                     suffixes: list[str] | None = None,
-                    variables: list[tuple[str, bool]] | None = None) -> None:
+                    variables: list[tuple[str, bool]] | None = None,
+                    confidence: float | None = None) -> None:
         """Show the template's settings without reporting an edit; the typing fields stay."""
         self.tolerance.blockSignals(True)
         self.tolerance.setValue(tolerance)
         self.tolerance.blockSignals(False)
+        if confidence is not None:
+            self.confidence.blockSignals(True)
+            self.confidence.setValue(round(confidence * 100))
+            self.confidence.blockSignals(False)
         chosen = self.list.indexOfTopLevelItem(self.list.currentItem()) \
             if self.list.currentItem() is not None else -1
         self.list.clear()

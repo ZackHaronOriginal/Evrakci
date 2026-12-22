@@ -254,6 +254,7 @@ class SablonScreen(LabelOptions, LiveReads, Syncing, WeakExamples, TemplateFiles
         side.required_toggled.connect(self._required_toggled)
         side.group_key_toggled.connect(self._group_key_toggled)
         side.grouping.tolerance_edited.connect(self._tolerance_edited)
+        side.grouping.confidence_edited.connect(self._confidence_edited)
         side.grouping.equivalent_added.connect(self._equivalent_added)
         side.grouping.equivalent_removed.connect(self._equivalent_removed)
         side.grouping.suffix_added.connect(self._suffix_added)
@@ -626,6 +627,14 @@ class SablonScreen(LabelOptions, LiveReads, Syncing, WeakExamples, TemplateFiles
             if not self._edit("Benzerlik payı", lambda t: t.set_group_tolerance(value)):
                 self._grouping_error()
                 self._sync_inspector()
+
+    def _confidence_edited(self, value: float) -> None:
+        """`value` comes from a whole-percent box: an equal percent is no edit."""
+        if self.template is None or round(value * 100) == round(self.template.min_confidence * 100):
+            return
+        if not self._edit("Güven eşiği", lambda t: t.set_min_confidence(value)):
+            self._grouping_error()
+            self._sync_inspector()
 
     def _equivalent_added(self, find: str, replace: str) -> None:
         if self.template is None:
@@ -1177,6 +1186,8 @@ class SablonScreen(LabelOptions, LiveReads, Syncing, WeakExamples, TemplateFiles
         if self.template is None:
             self.message.setText("Kaydedilecek bir şablon yok. Önce bir şablon oluşturun.")
             return
+        self.template.paper_checked = True  # the user saved it as it is now (needs_paper_check)
+        self.side.show_paper_note(False)
         self._flush_save()
         if not self._save_error:
             self.message.setText("")

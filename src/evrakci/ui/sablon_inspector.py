@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from evrakci.pipeline.templates.model import PAPER_CHECK_NOTE
 from evrakci.ui import icons, theme
 from evrakci.ui.card_scroll import CardScroll
 from evrakci.ui.chrome import ElidedLabel, make_icon
@@ -382,8 +383,8 @@ class InspectorPanel(QWidget):
         self.grouping_button = QPushButton("Gruplama…")
         self.grouping_button.setProperty("sizeVariant", "sm")
         self.grouping_button.setAccessibleName("Gruplama ayarları")
-        self.grouping_button.setToolTip("Şablonun gruplama ayarları: benzerlik payı, eşdeğer "
-                                        "ifadeler ve kaldırılacak ekler")
+        self.grouping_button.setToolTip("Şablonun gruplama ayarları: benzerlik payı, güven "
+                                        "eşiği, eşdeğer ifadeler ve kaldırılacak ekler")
         self.grouping_button.clicked.connect(self.open_grouping)
         # the value shapes of the variable: a dialog too (the cards fill the panel at 1366 x 768)
         self.shapes = ShapesDialog(self)
@@ -406,7 +407,18 @@ class InspectorPanel(QWidget):
         col.addWidget(self.title)
         col.addSpacing(2)
         col.addWidget(self.sub)
+        # a template saved before scans were measured at their real paper size (dpi fix)
+        self.paper_note = QLabel(PAPER_CHECK_NOTE)
+        self.paper_note.setWordWrap(True)
+        self.paper_note.setProperty("textRole", "error")
+        self.paper_note.setAccessibleName("Şablon uyarısı")
+        self.paper_note.setContentsMargins(0, m.size("s2"), 0, 0)  # no gap while it is hidden
+        self.paper_note.hide()
+        col.addWidget(self.paper_note)
         return col
+
+    def show_paper_note(self, on: bool) -> None:
+        self.paper_note.setVisible(on)
 
     def _box_group(self) -> QVBoxLayout:
         m = theme.manager()
@@ -532,9 +544,10 @@ class InspectorPanel(QWidget):
         row = QHBoxLayout()
         row.setSpacing(m.size("s2"))
         self.pattern = QLineEdit()
-        self.pattern.setPlaceholderText("{Değişken}_{Değişken}")
+        self.pattern.setPlaceholderText("Örn. {Ticaret Sicil No} - {Yeni Ünvan}")
         self.pattern.setAccessibleName("Dosya adı kalıbı")
-        self.pattern.setToolTip("Dışa aktarılan her belgenin adı. Değişkenleri {Ad} ile yazın.")
+        self.pattern.setToolTip("Dışa aktarılan her belgenin adı. Değişkenleri {Ad} ile yazın, "
+                                "örn. {Ticaret Sicil No} - {Yeni Ünvan}.")
         self.pattern_label.setBuddy(self.pattern)
         suffix = QLabel(".pdf")
         suffix.setProperty("textRole", "secondary")

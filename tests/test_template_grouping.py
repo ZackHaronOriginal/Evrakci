@@ -7,6 +7,7 @@ from evrakci.pipeline.templates.model import (
     Section,
     Template,
     TemplateError,
+    needs_paper_check,
     template_from_dict,
     template_revision,
     template_to_dict,
@@ -172,3 +173,31 @@ def test_cli_errors(tmp_path, capsys):
     assert run("esdeger", tid, "kaldir", "abc") == 2
     assert run("benzerlik", tid, "6") == 2
     assert run("anahtar", tid, "Yok", "acik") == 2
+
+
+def test_paper_checked_is_kept_and_a_file_without_it_needs_a_look():
+    template = make()
+    assert template.paper_checked and not needs_paper_check(template)
+    data = template_to_dict(template)
+    assert data["paper_checked"] is True
+    del data["paper_checked"]  # a file saved before scans were measured at their paper size
+    old = template_from_dict(data)
+    assert not old.paper_checked and needs_paper_check(old)
+    assert "paper_checked" not in template_to_dict(old)  # an autosave keeps asking
+    old.variables.clear()
+    assert not needs_paper_check(old)  # no box: nothing can sit off
+    with pytest.raises(TemplateError):
+        template_from_dict({**data, "paper_checked": "evet"})
+
+
+def test_cli_show_warns_about_a_template_saved_before_the_paper_size_fix(tmp_path, capsys):
+    template = make()
+    template.id = "0a1b2c3d4e"  # the store takes hex ids only
+    data = template_to_dict(template)
+    del data["paper_checked"]
+    folder = tmp_path / "sablonlar"
+    folder.mkdir()
+    (folder / f"{template.id}.json").write_text(json.dumps(data), encoding="utf-8")
+    run = runner(tmp_path)
+    assert run("goster", template.id) == 0
+    assert "Uyarı: Bu şablon, taramalar gerçek kâğıt boyutuyla" in capsys.readouterr().out

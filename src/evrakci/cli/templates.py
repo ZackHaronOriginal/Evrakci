@@ -17,10 +17,12 @@ from evrakci.pipeline.templates.label_lists import used_by
 from evrakci.pipeline.templates.locate import LABEL_WIDTH_MM, LINE_HEIGHT_MM, quick_range
 from evrakci.pipeline.templates.model import (
     DEFAULT_GAP_MM,
+    PAPER_CHECK_NOTE,
     Anchor,
     Section,
     Template,
     TemplateError,
+    needs_paper_check,
     template_to_dict,
 )
 from evrakci.pipeline.templates.read import LabelFinding, read_document
@@ -107,6 +109,8 @@ def show(args, _jobs) -> int:
     print(f"{template.name} ({template.id})")
     print(f"Dosya adı kalıbı: {template.filename_pattern or '(yok)'}")
     print(f"Güven eşiği: {template.min_confidence}")
+    if needs_paper_check(template):
+        print("Uyarı: " + PAPER_CHECK_NOTE)
     if template.strip_suffixes:
         print("Kaldırılacak ekler: " + ", ".join(template.strip_suffixes))
     for variable in template.variables:

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 
+from evrakci.pipeline.templates.model import needs_paper_check
 from evrakci.pipeline.templates.read import flagged_count
 from evrakci.ui import actions
 from evrakci.ui import sablon_read as reading
@@ -83,6 +84,7 @@ class Syncing:
     def _sync_inspector(self) -> None:
         template = self.template
         if template is None:
+            self.side.show_paper_note(False)
             return
         if self._label_pending not in (None, (self.variable_name, self.section_index)):
             self._label_pending = None  # another box: "Etikete göre bul" without a label is gone
@@ -124,7 +126,9 @@ class Syncing:
         self.side.show_state(state)
         self.side.grouping.show_values(
             template.group_tolerance, template.equivalents, template.strip_suffixes,
-            [(v.name, v.strip_suffixes) for v in template.variables])
+            [(v.name, v.strip_suffixes) for v in template.variables],
+            template.min_confidence)
+        self.side.show_paper_note(needs_paper_check(template))
         self._push_overlay()
         extent = state.box if state.mode == "box" else None
         self.well.set_extent(extent)

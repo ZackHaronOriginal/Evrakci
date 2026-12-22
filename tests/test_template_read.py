@@ -420,7 +420,7 @@ class SmallTextEngine(LabelEngine):
     """The whole page reads garbled; a band read (any smaller image) finds the label in it."""
 
     def __init__(self, band_words, page_words=()):
-        super().__init__(list(page_words), ("ÖRNEK A.Ş. ORHANGAZİ ŞUBESİ", 0.9))
+        super().__init__(list(page_words), ("ÖRNEK A.Ş. ÖRNEKKÖY ŞUBESİ", 0.9))
         self.band_words = band_words
         self.band_calls = []
 
@@ -448,7 +448,7 @@ def test_label_missed_on_the_whole_page_is_found_in_its_text_band():
     found = []
     values = read_document(t, 1, lambda _i: page, engine, on_label=found.append)
     value = values[t.variables[0].key]
-    assert value.value == "ÖRNEK A.Ş. ORHANGAZİ ŞUBESİ" and not value.flagged
+    assert value.value == "ÖRNEK A.Ş. ÖRNEKKÖY ŞUBESİ" and not value.flagged
     assert engine.page_calls == 1 and len(engine.band_calls) == 1
     (finding,) = found
     assert finding.text == "Firma Unvanı:"
@@ -473,7 +473,7 @@ def test_an_engine_that_reads_many_at_once_gets_every_band_once():
     t.add_section("Adres", Section(1, (0.0, 0.0, 210.0, 297.0),
                                    anchor=Anchor(["Adres"], None, (1.0, -1.0, 80.0, 6.0))))
     values = read_document(t, 1, lambda _i: page, engine)
-    assert values[t.variables[0].key].value == "ÖRNEK A.Ş. ORHANGAZİ ŞUBESİ"
+    assert values[t.variables[0].key].value == "ÖRNEK A.Ş. ÖRNEKKÖY ŞUBESİ"
     assert engine.band_calls == [3]
 
 
@@ -552,7 +552,7 @@ def test_real_tesseract_finds_a_small_condensed_label():
     from evrakci.pipeline.ocr.tesseract import TesseractEngine
 
     text = ("Firma Unvanı: ÖRNEK GIDA TEKSTİL İNŞAAT TURİZM NAKLİYAT OTOMOTİV ENERJİ "
-            "SANAYİ VE TİCARET ANONİM ŞİRKETİ ORHANGAZİ ŞUBESİ")
+            "SANAYİ VE TİCARET ANONİM ŞİRKETİ ÖRNEKKÖY ŞUBESİ")
     font = ImageFont.truetype(str(find_font()), 60)
     probe = Image.new("L", (8000, 120), 255)
     draw = ImageDraw.Draw(probe)

@@ -89,10 +89,23 @@ jobs:
             --triplet=$env:TRIPLET --disable-metrics
           if ($LASTEXITCODE -ne 0) { throw "vcpkg çıkış kodu $LASTEXITCODE" }
 
+      - name: Build the reader that keeps Tesseract loaded (same libraries, same static runtime)
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          cmake -S packaging\reader -B "$env:RUNNER_TEMP\reader" -A x64 `
+            "-DCMAKE_TOOLCHAIN_FILE=$env:RUNNER_TEMP\vcpkg\scripts\buildsystems\vcpkg.cmake" `
+            "-DVCPKG_INSTALLED_DIR=$env:RUNNER_TEMP\vcpkg-installed" `
+            "-DVCPKG_OVERLAY_TRIPLETS=$env:GITHUB_WORKSPACE\packaging\vcpkg\triplets" `
+            "-DVCPKG_TARGET_TRIPLET=$env:TRIPLET" -DVCPKG_MANIFEST_MODE=OFF
+          if ($LASTEXITCODE -ne 0) { throw "cmake çıkış kodu $LASTEXITCODE" }
+          cmake --build "$env:RUNNER_TEMP\reader" --config Release
+          if ($LASTEXITCODE -ne 0) { throw "derleme çıkış kodu $LASTEXITCODE" }
+
       - name: Stage Tesseract (allow-list of libraries, every licence text)
         env:
           PYTHONIOENCODING: utf-8
-        run: python packaging/stage_tesseract.py --vcpkg "$env:RUNNER_TEMP\vcpkg-installed\$env:TRIPLET" packaging\tesseract-bundle
+        run: python packaging/stage_tesseract.py --vcpkg "$env:RUNNER_TEMP\vcpkg-installed\$env:TRIPLET" --reader "$env:RUNNER_TEMP\reader\Release\evrakci-reader.exe" packaging\tesseract-bundle
 
       - name: Download and verify Turkish data (tur_fast for tests, tur_best for tests and the build)
         shell: pwsh

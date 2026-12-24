@@ -61,13 +61,28 @@ def fake_vcpkg(root: Path, ports: list[str]) -> Path:
     return installed
 
 
+def fake_reader(tmp_path: Path) -> Path:
+    path = tmp_path / "evrakci-reader.exe"
+    path.write_text("MZ reader")
+    return path
+
+
+def test_stage_refuses_a_build_without_the_reader(tmp_path):
+    import stage_tesseract
+
+    installed = fake_vcpkg(tmp_path, sorted(stage_tesseract.ALLOWED_PORTS))
+    with pytest.raises(SystemExit):
+        stage_tesseract.stage_vcpkg(installed, tmp_path / "bundle", tmp_path / "missing.exe")
+
+
 def test_stage_takes_the_program_configs_and_every_licence(tmp_path):
     import stage_tesseract
 
     installed = fake_vcpkg(tmp_path, sorted(stage_tesseract.ALLOWED_PORTS))
     target = tmp_path / "bundle"
-    stage_tesseract.stage_vcpkg(installed, target)
+    stage_tesseract.stage_vcpkg(installed, target, fake_reader(tmp_path))
     assert (target / "tesseract.exe").read_text() == "MZ"
+    assert (target / "evrakci-reader.exe").read_text() == "MZ reader"
     assert (target / "tessdata" / "configs" / "hocr").is_file()
     for port in stage_tesseract.ALLOWED_PORTS:
         assert (target / "licenses" / f"{port}.txt").read_text() == f"{port} licence text"
@@ -79,7 +94,7 @@ def test_stage_refuses_a_port_that_is_not_on_the_allow_list(tmp_path):
 
     installed = fake_vcpkg(tmp_path, [*sorted(stage_tesseract.ALLOWED_PORTS), "jbigkit"])
     with pytest.raises(SystemExit):
-        stage_tesseract.stage_vcpkg(installed, tmp_path / "bundle")
+        stage_tesseract.stage_vcpkg(installed, tmp_path / "bundle", fake_reader(tmp_path))
 
 
 def test_stage_refuses_a_port_without_a_licence(tmp_path):
@@ -88,7 +103,7 @@ def test_stage_refuses_a_port_without_a_licence(tmp_path):
     installed = fake_vcpkg(tmp_path, sorted(stage_tesseract.ALLOWED_PORTS))
     (installed / "share" / "tiff" / "copyright").unlink()
     with pytest.raises(SystemExit):
-        stage_tesseract.stage_vcpkg(installed, tmp_path / "bundle")
+        stage_tesseract.stage_vcpkg(installed, tmp_path / "bundle", fake_reader(tmp_path))
 
 
 def test_allowed_ports_are_permissive_and_in_the_notice():

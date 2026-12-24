@@ -18,6 +18,7 @@ from pathlib import Path
 from PIL import Image
 
 from evrakci.pipeline.ocr.engine import EngineUnavailable, Reading, Word, nfc, reading_from_words
+from evrakci.pipeline.ocr.loaded import LoadedReaders, reader_beside
 from evrakci.pipeline.ocr.models import app_dir, data_dir
 from evrakci.pipeline.ocr.preprocess import OCR_BORDER, fit_for_ocr
 from evrakci.pipeline.render import OVERSAMPLED
@@ -51,6 +52,10 @@ TUR_BEST_URL = TESSDATA_VARIANTS["best"].url
 
 _LIST_TIMEOUT = 60  # seconds for "tesseract --list-langs"
 _READ_TIMEOUT = 300  # seconds for reading one page or box
+
+
+TSV_HEADINGS = (b"level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth"
+                b"\theight\tconf\ttext\n")
 
 
 def no_window(windows: bool | None = None) -> dict:
@@ -362,6 +367,7 @@ class TesseractEngine:
         self.name = name
         self._checked = False
         self._reason: str | None = None
+        self._loaded = LoadedReaders()
 
     def available(self) -> str | None:
         if not self._checked:
@@ -394,7 +400,25 @@ class TesseractEngine:
             return f"'{self.lang}' dil verisi kurulu değil"
         return None
 
+    def _reader_command(self) -> list[str] | None:
+        """The program that stays loaded, when this Tesseract came with one."""
+        reason = self.available()
+        if reason:
+            raise EngineUnavailable(reason)
+        program = reader_beside(find_tesseract())
+        if program is None:
+            return None
+        command = [str(program), self.lang]
+        if self.tessdata_dir is not None:
+            command.append(str(ascii_safe_dir(self.tessdata_dir)))
+        return command
+
     def _run(self, image: Image.Image, psm: int) -> list[Word]:
+        command = self._reader_command()
+        if command is not None:
+            table = self._loaded.read(command, image, psm, _READ_TIMEOUT, no_window())
+            if table is not None:
+                return _words(TSV_HEADINGS + table).get(1, [])
         buffer = io.BytesIO()
         # uncompressed: packing and unpacking a page takes longer than handing it over
         image.save(buffer, format="PPM" if image.mode in ("L", "RGB") else "PNG")
@@ -404,7 +428,7 @@ class TesseractEngine:
         """`_run` for many small images in one Tesseract process: starting it and loading the
         language data takes longer than reading a line. They go in as the pages of one TIFF
         in memory (nothing is written to disk); each is read on its own, as `_run` reads it."""
-        if len(images) > 1:
+        if len(images) > 1 and self._reader_command() is None:
             pages = [image.copy() for image in images]  # Pillow keeps settings of other saves
             buffer = io.BytesIO()
             pages[0].save(buffer, format="TIFF", save_all=True, append_images=pages[1:])
@@ -439,20 +463,7 @@ class TesseractEngine:
         if result.returncode != 0:
             message = result.stderr.decode("utf-8", "replace").strip().splitlines()[-1:]
             raise EngineUnavailable(f"Tesseract hata verdi: {' '.join(message)}")
-        rows = csv.DictReader(
-            io.StringIO(result.stdout.decode("utf-8", "replace")), delimiter="\t",
-            quoting=csv.QUOTE_NONE,
-        )
-        pages: dict[int, list[Word]] = {}
-        for row in rows:
-            words = pages.setdefault(int(row["page_num"]), [])
-            text = (row.get("text") or "").strip()
-            if row.get("level") != "5" or not text:
-                continue
-            left, top = int(row["left"]), int(row["top"])
-            box = (left, top, left + int(row["width"]), top + int(row["height"]))
-            words.append(Word(nfc(text), box, max(float(row["conf"]), 0.0) / 100))
-        return pages
+        return _words(result.stdout)
 
     def read_page(self, image: Image.Image) -> list[Word]:
         """The page's words. When the layout pass finds almost nothing (a faint printout of a
@@ -485,6 +496,24 @@ class TesseractEngine:
         small = [at_scan_size(image) for image in images]
         return [_boxes_on(image, scan, words) for image, scan, words
                 in zip(images, small, self._run_all(small, psm=6), strict=True)]
+
+
+def _words(table: bytes) -> dict[int, list[Word]]:
+    """The words of Tesseract's TSV table: {page in the file, from 1: its words}."""
+    rows = csv.DictReader(
+        io.StringIO(table.decode("utf-8", "replace")), delimiter="\t",
+        quoting=csv.QUOTE_NONE,
+    )
+    pages: dict[int, list[Word]] = {}
+    for row in rows:
+        words = pages.setdefault(int(row["page_num"]), [])
+        text = (row.get("text") or "").strip()
+        if row.get("level") != "5" or not text:
+            continue
+        left, top = int(row["left"]), int(row["top"])
+        box = (left, top, left + int(row["width"]), top + int(row["height"]))
+        words.append(Word(nfc(text), box, max(float(row["conf"]), 0.0) / 100))
+    return pages
 
 
 def _boxes_on(image: Image.Image, small: Image.Image, words: list[Word]) -> list[Word]:

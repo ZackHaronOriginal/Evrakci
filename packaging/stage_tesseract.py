@@ -1,11 +1,12 @@
 """Stage the Tesseract that vcpkg built for Windows: the program, its configs, every licence.
 
-    python packaging/stage_tesseract.py --vcpkg INSTALLED_TRIPLET_DIR TARGET_DIR
+    python packaging/stage_tesseract.py --vcpkg INSTALLED_TRIPLET_DIR --reader READER_EXE TARGET_DIR
 
 Tesseract is built from source by vcpkg (pinned in packaging/vcpkg/vcpkg.json; vcpkg checks
 every source download against its SHA-512) as one static tesseract.exe, without curl,
 libarchive or JBIG-KIT. Every library that went into it must be on ALLOWED_PORTS with a
-permissive licence, and its licence text is copied next to it.
+permissive licence, and its licence text is copied next to it. READER_EXE is the program from
+packaging/reader that keeps the same Tesseract loaded; the app finds it beside tesseract.exe.
 """
 
 from __future__ import annotations
@@ -55,7 +56,7 @@ def installed_ports(installed: Path) -> list[str]:
     return sorted(ports)
 
 
-def stage_vcpkg(installed: Path, target: Path) -> list[str]:
+def stage_vcpkg(installed: Path, target: Path, reader: Path) -> list[str]:
     installed, target = Path(installed), Path(target)
     ports = installed_ports(installed)
     unknown = [p for p in ports if p not in ALLOWED_PORTS]
@@ -70,12 +71,15 @@ def stage_vcpkg(installed: Path, target: Path) -> list[str]:
     extra = sorted(p.name for p in tools.glob("*.dll"))
     if extra:  # the static build must not need any DLL of its own
         fail(f"Beklenmeyen DLL: {', '.join(extra)}")
+    if not reader.is_file():
+        fail(f"evrakci-reader.exe bulunamadı: {reader}")
     configs = installed / "share" / "tessdata"
     if not (configs / "configs" / "hocr").is_file():
         fail(f"Tesseract ayar dosyaları bulunamadı: {configs}")
     shutil.rmtree(target, ignore_errors=True)
     (target / "tessdata").mkdir(parents=True)
     shutil.copy2(tools / "tesseract.exe", target / "tesseract.exe")
+    shutil.copy2(reader, target / "evrakci-reader.exe")
     for name in ("configs", "tessconfigs"):
         if (configs / name).is_dir():
             shutil.copytree(configs / name, target / "tessdata" / name)
@@ -88,10 +92,12 @@ def stage_vcpkg(installed: Path, target: Path) -> list[str]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--vcpkg", type=Path, required=True, help="vcpkg_installed/<triplet>")
+    parser.add_argument("--reader", type=Path, required=True, help="evrakci-reader.exe")
     parser.add_argument("target", type=Path)
     args = parser.parse_args()
-    ports = stage_vcpkg(args.vcpkg, args.target)
-    print("tesseract.exe + " + ", ".join(f"{p} ({ALLOWED_PORTS[p]})" for p in ports))
+    ports = stage_vcpkg(args.vcpkg, args.target, args.reader)
+    libraries = ", ".join(f"{p} ({ALLOWED_PORTS[p]})" for p in ports)
+    print(f"tesseract.exe, evrakci-reader.exe + {libraries}")
     return 0
 
 

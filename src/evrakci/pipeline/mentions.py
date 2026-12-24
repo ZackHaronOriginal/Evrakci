@@ -15,7 +15,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 
-from evrakci.pipeline.templates.keys import bounded_distance, compare_key
+from evrakci.pipeline.templates.keys import bounded_distance, compare_key, start_distance
 from evrakci.pipeline.templates.locate import Line
 from evrakci.pipeline.templates.values import SectionReading, VariableValue
 
@@ -88,24 +88,11 @@ def page_text_key(lines: Sequence[Line], equivalents: Sequence[tuple[str, str]])
     return compare_key(" ".join(w.text for line in lines for w in line.words), equivalents)
 
 
-def _starts_with(text: str, name: str, limit: int) -> bool:
-    """`text` starts with `name`, at most `limit` edits off."""
-    previous = list(range(len(text) + 1))
-    for i, a in enumerate(name, 1):
-        current = [i]
-        for j, b in enumerate(text, 1):
-            current.append(min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + (a != b)))
-        if min(current) > limit:
-            return False
-        previous = current
-    return min(previous) <= limit
-
-
 def _names(text: str, name: str) -> bool:
     limit = int(OFF_SHARE * len(name))
     at = text.find(name[:HEAD])
     while at >= 0:
-        if _starts_with(text[at:at + len(name) + limit], name, limit):
+        if start_distance(text[at:at + len(name) + limit], name) <= limit:
             return True
         at = text.find(name[:HEAD], at + 1)
     return False
@@ -138,11 +125,21 @@ def find_names(texts: Mapping[str, str], known: Mapping[str, str]) -> dict[str, 
     names = [(key, name, _short_forms(key, name)) for key, name in known.items()
              if len(key) >= MIN_NAME]
     found: dict[str, tuple[str, ...]] = {}
+    by_start: dict[str, list[int]] = {}
+    for number, (key, _, _) in enumerate(names):
+        by_start.setdefault(key[:HEAD], []).append(number)
     for pid, text in texts.items():
-        here = [name for key, name, _ in names if _names(text, key)]
+        # every way a name is found begins with its first letters: most pages hold few of them
+        begun = by_start.keys() & {text[i:i + HEAD] for i in range(len(text) - HEAD + 1)}
+        if not begun:
+            continue
+        possible = [names[number] for number in sorted(
+            number for start in begun for number in by_start[start])]
+        here = [name for key, name, _ in possible if _names(text, key)]
         if not here:
             # a short form that fits two different names says nothing
-            short = [(key, name) for key, name, forms in names if any(f in text for f in forms)]
+            short = [(key, name) for key, name, forms in possible
+                     if any(f in text for f in forms)]
             if short and _one_name([key for key, _ in short]):
                 here = [name for _, name in short]
         if here:

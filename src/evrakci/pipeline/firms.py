@@ -15,7 +15,7 @@ from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
-from evrakci.pipeline.templates.keys import bounded_distance, compare_key, distance
+from evrakci.pipeline.templates.keys import NearKeys, bounded_distance, compare_key, distance
 
 __all__ = ["BRIDGE", "NEAR_MISS", "TWO_KEYS", "FirmLinks", "PageKeys", "Placement", "RoleValue",
            "key_limit", "link_firms", "place", "role_key", "same_spelling"]
@@ -108,7 +108,8 @@ class _Links:
         self.tolerance = tolerance
         self.parent: list[int] = []
         self.texts: list[str] = []
-        self.by_variable: dict[str, list[tuple[str, int]]] = {}  # variable -> [(ck, node)]
+        self.by_variable: dict[str, dict[str, int]] = {}  # variable -> {ck: node}
+        self.near_keys: dict[str, NearKeys] = {}  # variable -> the same keys, oldest first
         self.keys: dict[int, dict[str, set[int]]] = {}  # root -> {key variable: its nodes}
         self.pages: dict[int, int] = {}  # root -> pages that rest on the group
 
@@ -125,22 +126,22 @@ class _Links:
         limit = self.tolerance if limit is None else limit
         if not value.name:
             limit = key_limit(ck, limit)
-        nodes = self.by_variable.get(_space(value), [])
-        for known, node in nodes:
-            if known == ck:
-                return node
-        for known, node in nodes:
-            if distance(known, ck) <= limit:
-                return node
-        return None
+        nodes = self.by_variable.get(_space(value), {})
+        if ck in nodes or limit <= 0 or not nodes:
+            return nodes.get(ck)
+        known = next(self.near_keys[_space(value)].near(ck, limit), None)
+        return None if known is None else nodes[known]
 
     def near(self, value: RoleValue, ck: str, limit: int) -> set[int]:
         """The groups an untrusted key may mean: the same text's, else all within `limit` (an
         unsure 5671 may be 5670 or 5672)."""
-        nodes = self.by_variable.get(_space(value), [])
-        same = {self.find(node) for known, node in nodes if known == ck}
-        return same or {self.find(node) for known, node in nodes
-                        if distance(known, ck) <= limit}
+        nodes = self.by_variable.get(_space(value), {})
+        if ck in nodes:
+            return {self.find(nodes[ck])}
+        if limit <= 0 or not nodes:
+            return set()
+        return {self.find(nodes[known])
+                for known in self.near_keys[_space(value)].near(ck, limit)}
 
     def node(self, value: RoleValue, ck: str) -> int:
         found = self.lookup(value, ck)
@@ -149,7 +150,8 @@ class _Links:
         node = len(self.parent)
         self.parent.append(node)
         self.texts.append(value.text)
-        self.by_variable.setdefault(_space(value), []).append((ck, node))
+        self.by_variable.setdefault(_space(value), {})[ck] = node
+        self.near_keys.setdefault(_space(value), NearKeys()).add(ck)
         self.keys[node] = {} if value.name else {value.variable: {node}}
         self.pages[node] = 0
         return node
@@ -270,13 +272,18 @@ def _join_other_kinds(links: _Links, state: dict[str, _Page], pages: Sequence[Pa
             shown.setdefault(root, []).append(
                 (list(info.trusted_names.values()), [ck for ck, _node in found[page.page_id]]))
     known: list[tuple[int, list[str]]] = []
+    by_head: dict[str, list[int]] = {}  # the start of a main name -> its places in `known`
     for root, names in shown.items():
         main = _main_name(names)
-        for other, theirs in known:
+        heads = {ck[:NAME_HEAD] for ck in main}
+        for at in sorted({at for head in heads for at in by_head.get(head, ())}):
+            other, theirs = known[at]
             a, b = links.find(root), links.find(other)
             if a != b and not links.keys[a].keys() & links.keys[b].keys() and any(
                     _same_name(x, y) for x in main for y in theirs):
                 links.join(a, b)
+        for head in heads:
+            by_head.setdefault(head, []).append(len(known))
         known.append((root, main))
 
 
@@ -331,11 +338,27 @@ def _look_up(links: _Links, state: dict[str, _Page],
     counts only when it is a near miss (NEAR_MISS) of either. Repeated until nothing moves:
     a page placed this way lends its unsure values to the next."""
     near = min(NEAR_MISS, links.tolerance)
-    agreed: list[tuple[str, str, int]] = []  # (node space, ck, node) of placed unsure values
+    # node space -> {ck: nodes} of placed unsure values, and the same keys to look near
+    agreed: dict[str, dict[str, set[int]]] = {}
+    agreed_keys: dict[str, NearKeys] = {}
 
     def lend(pid: str) -> None:
-        agreed.extend((_space(value), ck, state[pid].anchor)
-                      for value, ck in loose.get(pid, []) if value.fits)
+        for value, ck in loose.get(pid, []):
+            if not value.fits:
+                continue
+            space = _space(value)
+            nodes = agreed.setdefault(space, {})
+            if ck not in nodes:
+                nodes[ck] = set()
+                agreed_keys.setdefault(space, NearKeys()).add(ck)
+            nodes[ck].add(state[pid].anchor)
+
+    def agreeing(value: RoleValue, ck: str) -> set[int]:
+        nodes = agreed.get(_space(value), {})
+        if value.fits or not nodes:
+            return nodes.get(ck, set())
+        return {node for known in agreed_keys[_space(value)].near(ck, near)
+                for node in nodes[known]}
 
     for pid in loose:
         if state[pid].anchor is not None:
@@ -354,10 +377,7 @@ def _look_up(links: _Links, state: dict[str, _Page],
                         continue
                     limit = links.tolerance if value.fits else near
                     groups |= links.near(value, ck, limit)
-                    groups.update(links.find(node) for space, known, node in agreed
-                                  if space == _space(value)
-                                  and (known == ck if value.fits
-                                       else distance(known, ck) <= near))
+                    groups.update(links.find(node) for node in agreeing(value, ck))
                 if len(groups) == 1:
                     info.anchor = groups.pop()
                     info.looked_up = moved = True
@@ -566,9 +586,11 @@ def _join_lone_keys(page_ids: Sequence[str], links: FirmLinks,
     spans = _pages_of([None if pid in weak else firm
                        for pid, firm in zip(page_ids, firms, strict=True)])
     look = {}
-    for firm, at in spans.items():
-        around = [other for other, its in spans.items()
-                  if other != firm and its[0] < at[0] and at[-1] < its[-1]]
+    open_: list[int] = []  # firms that began before this one and are not over yet
+    for firm, at in spans.items():  # in the order they begin
+        open_ = [other for other in open_ if spans[other][-1] > at[0]]
+        around = [other for other in open_ if at[-1] < spans[other][-1]]
+        open_.append(firm)
         if len(around) != 1:
             continue
         kinds = links.key_variables.get(firm, frozenset())

@@ -525,8 +525,11 @@ def drop_cut_fragments(words: list[Word], size: tuple[int, int], inset: int = 0)
     On a dense page a box clips the lines above and below its value; Tesseract reads those
     slivers as junk at low confidence, which pulls the value under the template's minimum
     and hides it. Words at the left and right edges stay: a tight box ends there on purpose.
-    Slivers go only when a word clear of both edges is left. `inset` is where the box edge
-    lies inside the image (the white border added before reading)."""
+    A sliver is judged by its line too: a clipped line reads as junk on the whole even when
+    one of its pieces comes back sure ("Cu" at 0.88 among words at 0), so an edge word goes
+    when it or its line is under CUT_CONFIDENCE. Slivers go only when a word clear of both
+    edges is left. `inset` is where the box edge lies inside the image (the white border
+    added before reading)."""
     near = inset + _EDGE_PX
     bottom = size[1] - near
 
@@ -535,7 +538,27 @@ def drop_cut_fragments(words: list[Word], size: tuple[int, int], inset: int = 0)
 
     if all(at_edge(word) for word in words):
         return words
-    return [w for w in words if not (at_edge(w) and w.confidence < CUT_CONFIDENCE)]
+    weak_line = {id(word) for line in _lines(words)
+                 if sum(w.confidence for w in line) / len(line) < CUT_CONFIDENCE for word in line}
+    return [w for w in words
+            if not (at_edge(w) and (w.confidence < CUT_CONFIDENCE or id(w) in weak_line))]
+
+
+def _lines(words: list[Word]) -> list[list[Word]]:
+    """The words grouped into text lines: a word joins the first line it overlaps vertically
+    by at least half of the shorter height."""
+    lines: list[tuple[list[Word], list[int]]] = []  # words, [top, bottom] of the line
+    for word in sorted(words, key=lambda w: w.box[1]):
+        top, low = word.box[1], word.box[3]
+        for members, span in lines:
+            overlap = min(low, span[1]) - max(top, span[0])
+            if overlap * 2 >= min(low - top, span[1] - span[0]):
+                members.append(word)
+                span[0], span[1] = min(span[0], top), max(span[1], low)
+                break
+        else:
+            lines.append(([word], [top, low]))
+    return [members for members, _ in lines]
 
 
 def default_engine() -> TesseractEngine:

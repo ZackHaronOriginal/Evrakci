@@ -351,6 +351,28 @@ def test_cut_fragments_go_only_when_a_whole_word_is_left():
     assert drop_cut_fragments([clipped], size) == [clipped]  # nothing whole: keep what there is
 
 
+def test_a_sure_piece_of_a_junk_edge_line_goes_with_its_line():
+    from evrakci.pipeline.ocr.engine import Word
+    from evrakci.pipeline.ocr.tesseract import drop_cut_fragments
+
+    size = (400, 100)
+    sliver = [Word("Lldg", (10, 0, 60, 14), 0.0), Word("Cu", (70, 0, 95, 16), 0.88),
+              Word("yazı", (100, 0, 150, 14), 0.3)]  # the clipped line above: 0.39 on average
+    value = [Word("GEBZE", (10, 40, 90, 60), 0.96), Word("VERGİ", (100, 40, 180, 60), 0.95)]
+    assert drop_cut_fragments(sliver + value, size) == value
+
+
+def test_a_sure_line_at_the_edge_stays():
+    from evrakci.pipeline.ocr.engine import Word
+    from evrakci.pipeline.ocr.tesseract import drop_cut_fragments
+
+    size = (400, 100)
+    first = [Word("ÖRNEK", (10, 0, 90, 18), 0.93), Word("GIDA", (100, 0, 160, 18), 0.6)]
+    second = [Word("SANAYİ", (10, 40, 100, 60), 0.95)]  # a wrapped value in a tight box
+    assert drop_cut_fragments(first + second, size) == [first[0], *second]  # the unsure word
+    # still goes on its own, the sure line keeps its sure word
+
+
 @needs_tesseract
 def test_oversampled_pages_are_read_at_scan_resolution_with_page_boxes():
     from evrakci.pipeline.render import OVERSAMPLED

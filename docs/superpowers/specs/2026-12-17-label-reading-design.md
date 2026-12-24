@@ -10,7 +10,7 @@ Owner's notes this answers (checked against the branch on 2026-12-17):
    and the text beside the label is read.
 2. **Stamped or sensitive areas** are read only from a narrow strip placed by pixels — a horizontal band right
    after the label — not from whole-page OCR. Research on how to place it.
-3. A **value-shape check**: Ticaret Sicil No is 3–4 digits, or "Place/number" ("Orhangazi/3000", "Gemlik/300").
+3. A **value-shape check**: Ticaret Sicil No is 3–4 digits, or "Place/number" ("Örnekköy/3000", "Gemlik/300").
 
 Rules that bind this design (owner, 2026-12-16):
 
@@ -303,7 +303,7 @@ All with synthetic pages (`samples/synthetic/`, the `synthetic.py` helper), neve
 - Shifted layout: the label moved 30 mm down still reads; a fixed box would not (pinned as a comparison).
 - Strip: a coloured stamp overlapping the line below and a second column 10 mm to the right are not read; with
   `ink="koyu"` a stamp crossing the value line is removed on a colour page and ignored on a grey page.
-- Shapes: `###`, `####`, `@+/#+` accept "123", "1234", "Gemlik/300", "Orhangazi/3000"; reject "12", "12345";
+- Shapes: `###`, `####`, `@+/#+` accept "123", "1234", "Gemlik/300", "Örnekköy/3000"; reject "12", "12345";
   "Gem1ik/300" gets no suggestion (two classes), "12O4" gets suggestion "1204".
 - Grouping: a misread key that fails its shape does not cut; the vote ignores non-matching readings.
 - Compatibility: a template with a label section is saved as version 2; a version-1 loader refuses it; a

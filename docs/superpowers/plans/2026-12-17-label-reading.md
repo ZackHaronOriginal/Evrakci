@@ -67,7 +67,7 @@ screen and its "Gruplama…" dialog only.
   `matches(value: str, shapes: Sequence[str]) -> bool`, `shape_suggestion(value: str, shapes) -> str | None`;
   `Variable.shapes: list[str]`; `Template.add_shape(var_name, mask)`, `remove_shape(var_name, index)`.
 
-- [ ] Write failing tests: `###`, `####`, `@+/#+` accept `"123"`, `"1234"`, `"Gemlik/300"`, `"Orhangazi/3000"`,
+- [ ] Write failing tests: `###`, `####`, `@+/#+` accept `"123"`, `"1234"`, `"Gemlik/300"`, `"Örnekköy/3000"`,
   `" 123 "`; reject `"12"`, `"12345"`, `"Gemlik/"`; `@` accepts `ç ğ ı İ ö ş ü`; `shape_suggestion("12O4", ["####"])
   == "1204"`; `shape_suggestion("Gem1ik/300", ["@+/#+"])` is `None` only if two substitutions are needed (here one:
   `1→l`, so `"Gemlik/300"`); a reading failing all shapes is flagged with problem `"Biçime uymuyor: ###, ####"` and

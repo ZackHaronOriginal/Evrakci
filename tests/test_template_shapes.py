@@ -20,7 +20,7 @@ def test_digit_masks_reject(value):
     assert not matches(value, ["###", "####"])
 
 
-@pytest.mark.parametrize("value", ["Gemlik/300", "Orhangazi/3000", " Gemlik/300 ", "GEMLİK/1"])
+@pytest.mark.parametrize("value", ["Gemlik/300", "Örnekköy/3000", " Gemlik/300 ", "GEMLİK/1"])
 def test_letters_slash_digits_accept(value):
     assert matches(value, ["@+/#+"])
 

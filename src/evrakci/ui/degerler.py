@@ -38,6 +38,7 @@ from evrakci.pipeline.cuts import (
 )
 from evrakci.pipeline.job import Job, parse_page_id
 from evrakci.pipeline.ocr.engine import EngineUnavailable
+from evrakci.pipeline.readers import default_workers, in_order
 from evrakci.pipeline.render import render_page
 from evrakci.pipeline.review import (
     REQUIRED_EMPTY,
@@ -1909,14 +1910,14 @@ class DegerlerScreen(QWidget):
             if reason:  # refuse like the command line does; nothing is touched
                 self._engine_reason = str(EngineUnavailable(reason))  # said as it is
                 raise EngineUnavailable(reason)
-            for done, (document, template_id, template) in enumerate(work, start=1):
-                progress(done - 1, len(work))
-                if template is None:
-                    results.append((document, template_id, None,  # F-degerler-40: no id
-                                    "Şablon bulunamadı. Şablonlar'dan yeniden seçin.", ""))
-                    continue
 
-                def page_image(index, document=document):
+            def read(item):
+                document, template_id, template = item
+                if template is None:
+                    return (document, template_id, None,  # F-degerler-40: no id
+                            "Şablon bulunamadı. Şablonlar'dan yeniden seçin.", "")
+
+                def page_image(index):
                     pid = document.page_ids[index]
                     batch_id, page = parse_page_id(pid)
                     return render_page(files[batch_id], page, rotations.get(pid, 0))
@@ -1925,14 +1926,22 @@ class DegerlerScreen(QWidget):
                     values = (voted_values(job, template, document, lists)
                               or read_document(template, len(document.page_ids), page_image,
                                                engine, lists))
-                    results.append((document, template_id, values, None,
-                                    template_revision(template, lists)))
+                    return (document, template_id, values, None,
+                            template_revision(template, lists))
                 except (EngineUnavailable, OSError, pdfium.PdfiumError) as error:
-                    results.append((document, template_id, None, str(error), ""))
-            progress(len(work), len(work))
+                    return (document, template_id, None, str(error), "")
+
+            progress(0, len(work))
+            # many documents at once, their results in the documents' order; after a cancel the
+            # documents already being read are still kept
+            for result in in_order(work, read, default_workers(), lambda: task.cancelled):
+                results.append(result)
+                if not task.cancelled:
+                    progress(len(results), len(work))
+            progress(len(results), len(work))  # raises when the read was cancelled
             return results
 
-        self.task = Task(run)
+        task = self.task = Task(run)
         self.task.signals.progress.connect(self._progress)
         self.task.signals.done.connect(self._read_done)
         self.task.signals.failed.connect(self._read_failed)

@@ -2,6 +2,7 @@
 are of the step-by-step search (`bisect` off); the bisect ones say so."""
 
 import threading
+import time
 
 import pytest
 from fakes import job_from_kinds
@@ -13,7 +14,8 @@ from evrakci.pipeline.plan import apply_plan, build_plan
 from evrakci.pipeline.runs import propose_groups, read_pages, read_runs
 from evrakci.pipeline.templates.model import Section, Template
 
-STEPWISE = SplitOptions(fast=True, bisect=False)  # the step-by-step search
+# the step-by-step search; one reader, so that no page is read ahead in vain
+STEPWISE = SplitOptions(fast=True, bisect=False, workers=1)
 
 
 def template():
@@ -71,7 +73,7 @@ def full_and_fast(keys, **options):
     expected = groups(job, t, ids)
     job2, ids2, page_image2 = batch(keys)
     fast = KeyEngine(keys)
-    settings = SplitOptions(fast=True, **{"bisect": False, **options})
+    settings = SplitOptions(fast=True, **{"bisect": False, "workers": 1, **options})
     result = read_runs(job2, t, ids2, page_image2, fast, settings)
     return expected, groups(job2, t, ids2, result.skipped), full.reads, fast.reads, result
 
@@ -255,6 +257,52 @@ def test_bisect_reads_the_probes_of_a_round_in_parallel():
     keys = runs_of(("1111111111", 30), ("2222222222", 30), ("3333333333", 30))
     expected, got, _full, _fast, result = full_and_fast(keys, bisect=True, workers=3)
     assert got == expected and result.read < 30
+
+
+class CountingEngine(KeyEngine):
+    """Slow enough that readers meet; `most` is how many were ever inside at once."""
+
+    def __init__(self, keys):
+        super().__init__(keys)
+        self.lock = threading.Lock()
+        self.inside = self.most = 0
+
+    def read_region(self, image):
+        with self.lock:
+            self.inside += 1
+            self.most = max(self.most, self.inside)
+        time.sleep(0.005)
+        try:
+            return super().read_region(image)
+        finally:
+            with self.lock:
+                self.inside -= 1
+
+
+@pytest.mark.parametrize(("options", "kinds"), [
+    ({"fast": False}, None),  # every page
+    ({"bisect": False}, None),  # step by step
+    ({}, None),  # the bisect over one stretch
+    ({}, "pq" * 60),  # ... and over many short ones
+    ({"bisect": False}, "pq" * 60),
+])
+def test_every_way_of_reading_uses_the_readers_and_gives_what_one_reader_gives(options, kinds):
+    keys = runs_of(("1111111111", 40), (None, 5), ("2222222222", 45), ("3333333333", 30))
+
+    t = template()
+
+    def read(workers):
+        job, ids, page_image = batch(keys, kinds)
+        engine = CountingEngine(keys)
+        result = read_runs(job, t, ids, page_image, engine,
+                           SplitOptions(**options, workers=workers))
+        return (result, {pid: job.page_values[pid] for pid in ids if pid in job.page_values},
+                groups(job, t, ids, result.skipped)), engine.most
+
+    alone, one = read(1)
+    together, most = read(6)
+    assert together == alone and one == 1
+    assert 4 <= most <= 6
 
 
 # -- bisect with mixed identifiers: any key or firm name can link two pages ----------------------

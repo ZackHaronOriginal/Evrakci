@@ -32,23 +32,19 @@ is what reads it (and counts the read). Nothing here knows OCR, templates or the
 
 from __future__ import annotations
 
-import os
-from collections.abc import Callable, Hashable, Sequence
+from collections.abc import Callable, Hashable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
-from itertools import zip_longest
+from itertools import islice, zip_longest
+
+from evrakci.pipeline.readers import default_workers
 
 __all__ = ["DEFAULT_LOOKAHEAD", "DEFAULT_MAX_SPAN", "DIFFERENT", "SAME", "UNKNOWN", "SplitOptions",
            "SplitResult", "bisect_runs", "split_runs"]
 
 DEFAULT_MAX_SPAN = 5  # pages left unread in a row at most; a longer hidden document is found
 DEFAULT_LOOKAHEAD = 3  # pages read after a key-less probe, looking for a key
-MIN_WORKERS, MAX_WORKERS = 3, 8  # each is one Tesseract process: about 150 MB on a scan
+LOOK_ON = 64  # pages the step-by-step search names ahead: more than any computer reads at once
 HINT_SHARE = 0.25  # hints on more than this share of the pages are ignored
-
-
-def default_workers() -> int:
-    """Pages read at once: the computer's processors less two, for the window and the rest."""
-    return min(MAX_WORKERS, max(MIN_WORKERS, (os.cpu_count() or 1) - 2))
 
 
 @dataclass(frozen=True)
@@ -63,7 +59,7 @@ class SplitOptions:
     lookahead: int = DEFAULT_LOOKAHEAD  # after a key-less probe, read up to this many more
     hints: bool = True  # probe likely boundaries (a new file starts) first
     predict: bool = True  # first probe where the run would end if as long as the last one
-    # probe pages of one bisect round read at once
+    # pages read at once, set from the computer
     workers: int = field(default_factory=default_workers)
 
     def __post_init__(self) -> None:
@@ -90,6 +86,7 @@ def split_runs(
     same: Callable[[Hashable, Hashable], bool] | None = None,
     options: SplitOptions | None = None,
     hints: Sequence[float] | None = None,
+    expect: Callable[[list[int]], None] | None = None,
 ) -> SplitResult:
     """Search the cuts of pages 0 .. count-1. `key_at(i)` reads page i and gives its run key,
     or None when it has no usable key; it is called at most once per page. `same` says two
@@ -98,28 +95,42 @@ def split_runs(
 
     Every page left unread lies between two read pages that have the same key and are at most
     `options.max_span` + 1 pages apart; every page with no usable key that was probed is read.
+
+    The search asks for one page at a time. `expect` is told, before each, the pages it may
+    ask for next, likeliest first, so that they can be read meanwhile; as in `bisect_runs`
+    this changes neither the pages asked for nor the cuts.
     """
     same = same or (lambda a, b: a == b)
     options = options or SplitOptions(fast=True)
     known: dict[int, Key] = {}
+    last = count - 1
     span, ahead = options.max_span + 1, options.lookahead  # span: the furthest probe step
     weight = hints if (hints is not None and options.hints) else None
     if weight is not None and sum(1 for w in weight if w > 0) > count * HINT_SHARE:
         weight = None  # a hint on most pages (one file per page) tells nothing
 
-    def probe(i: int) -> Key:
+    def probe(i: int, then: Iterable[int] = ()) -> Key:
         if i not in known:
+            if expect is not None:
+                expect([j for j in dict.fromkeys(then) if j not in known and j != i])
             known[i] = key_at(i)
         return known[i]
 
-    def matches(i: int, key: Hashable) -> bool:
-        k = probe(i)
+    def onward(low: int, step: int) -> Iterator[int]:
+        """The probes after `low` if the key never changes."""
+        while low < last:
+            low = min(low + min(step, span), last)
+            step = min(step * 2, span)
+            yield low
+
+    def matches(i: int, key: Hashable, then: Iterable[int] = ()) -> bool:
+        k = probe(i, then)
         return k is not None and same(k, key)
 
     def keyed_after(i: int, limit: int) -> int | None:
         """The first page after i (up to `limit`, at most `ahead` pages on) with a key."""
         for j in range(i + 1, min(limit, i + ahead) + 1):
-            if probe(j) is not None:
+            if probe(j, range(j + 1, min(limit, i + ahead) + 1)) is not None:
                 return j
         return None
 
@@ -141,20 +152,23 @@ def split_runs(
                         continue
                     low = likely
                     continue
-            if matches(middle, key):
+            halves = [(a + b) // 2 for a, b in ((low, middle), (middle, high)) if b - a > 1]
+            if matches(middle, key, halves):
                 low = middle
             else:
                 high = middle
         return high
 
     cuts: list[int] = []
-    last = count - 1
     before: Hashable | None = None  # the key of the run before
     length = 1  # the length of the run before (1: none yet)
+    keyless = False  # the page just read has no key
     i = 0
     while i < count:
-        key = probe(i)
-        if key is None:  # a page without a key belongs to no run by itself: go on
+        # after a page without a key the next one is always asked for
+        key = probe(i, islice(range(i + 1, count) if keyless else onward(i, 1), LOOK_ON))
+        keyless = key is None
+        if keyless:  # a page without a key belongs to no run by itself: go on
             i += 1
             continue
         if before is not None and not same(before, key):
@@ -166,7 +180,8 @@ def split_runs(
         guess = min(length, span) if options.predict else 1
         while low < last:
             high = min(low + (guess - 1 if guess > 1 else step), last, low + span)
-            k = probe(high)
+            k = probe(high, [*islice(onward(high, 1 if guess > 1 else step * 2), LOOK_ON),
+                             (low + high) // 2])
             if k is not None and same(k, key):
                 low, step = high, (1 if guess > 1 else step * 2)
                 guess = 0

@@ -364,7 +364,7 @@ def _job_dict(job: Job) -> dict:
     data = _base_job_dict(job)
     if job.page_values:  # the grouping fields are omitted when empty: old files stay as they were
         data["page_values"] = {
-            pid: {name: _value_to_dict(value) for name, value in values.items()}
+            pid: {name: value_to_dict(value) for name, value in values.items()}
             for pid, values in job.page_values.items()
         }
     if job.page_value_sources:
@@ -404,7 +404,7 @@ def _base_job_dict(job: Job) -> dict:
             {"template_id": t.template_id, "page_ids": sorted(t.page_ids)} for t in job.templates
         ],
         "values": {
-            pid: {name: _value_to_dict(value) for name, value in values.items()}
+            pid: {name: value_to_dict(value) for name, value in values.items()}
             for pid, values in job.values.items()
         },
         "read_errors": dict(job.read_errors),
@@ -416,7 +416,7 @@ def _base_job_dict(job: Job) -> dict:
     }
 
 
-def _value_to_dict(value: VariableValue) -> dict:
+def value_to_dict(value: VariableValue) -> dict:
     return {
         "value": value.value,
         "confidence": value.confidence,
@@ -431,7 +431,7 @@ def _value_to_dict(value: VariableValue) -> dict:
     }
 
 
-def _value_from_dict(data: dict) -> VariableValue:
+def value_from_dict(data: dict) -> VariableValue:
     return VariableValue(
         value=data["value"],
         confidence=data["confidence"],
@@ -472,7 +472,7 @@ def job_from_dict(data: dict) -> Job:
             for t in data.get("templates", [])
         ],
         values={
-            pid: {name: _value_from_dict(v) for name, v in values.items()}
+            pid: {name: value_from_dict(v) for name, v in values.items()}
             for pid, values in data.get("values", {}).items()
         },
         read_errors=dict(data.get("read_errors", {})),
@@ -481,7 +481,7 @@ def job_from_dict(data: dict) -> Job:
             for pid, s in data.get("value_sources", {}).items()
         },
         page_values={
-            pid: {name: _value_from_dict(v) for name, v in values.items()}
+            pid: {name: value_from_dict(v) for name, v in values.items()}
             for pid, values in data.get("page_values", {}).items()
         },
         page_value_sources={

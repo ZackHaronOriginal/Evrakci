@@ -11,6 +11,7 @@ import threading
 from collections import Counter
 from collections.abc import Callable, Hashable, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor, wait
+from contextlib import closing
 from dataclasses import dataclass
 from functools import partial
 from statistics import mean
@@ -38,6 +39,7 @@ from evrakci.pipeline.firms import (
     same_spelling,
 )
 from evrakci.pipeline.job import STAFF_REASONS, GroupMark, Job, parse_page_id
+from evrakci.pipeline.journal import ReadJournal
 from evrakci.pipeline.mentions import (
     MENTIONS,
     find_names,
@@ -48,6 +50,7 @@ from evrakci.pipeline.mentions import (
     page_text_key,
 )
 from evrakci.pipeline.ocr.engine import EngineUnavailable, OcrEngine
+from evrakci.pipeline.readers import in_order
 from evrakci.pipeline.templates.keys import compare_key, distance
 from evrakci.pipeline.templates.model import Template, template_revision
 from evrakci.pipeline.templates.read import REPEATED, read_document
@@ -96,7 +99,9 @@ def _note_mentions(job: Job, template: Template, page_ids: Sequence[str],
         for value in _role_values(job, template, pid):
             if value.name and not value.flagged and value.confidence >= template.min_confidence:
                 known.setdefault(compare_key(value.text, template.equivalents), value.text)
-    for pid, names in find_names(texts, known).items():
+    # in page order, however the readings came in
+    ordered = {pid: texts[pid] for pid in page_ids if pid in texts}
+    for pid, names in find_names(ordered, known).items():
         job.page_values[pid] = {**job.page_values[pid], MENTIONS: mention_value(names)}
 
 
@@ -130,6 +135,8 @@ def read_pages(
     lists=None,
     texts: dict[str, str] | None = None,
     reading: Callable[[str], PageReading] | None = None,
+    workers: int = 1,
+    journal: ReadJournal | None = None,
 ) -> ReadResult:
     """Read each page as a one-page document into `job.page_values`. Pages already read with
     this template and revision are skipped, so a stopped run resumes. A page that cannot be
@@ -137,31 +144,50 @@ def read_pages(
     the next run tries it again; the run goes on. At the end the firm names read for certain
     are looked for in the text of the pages read now; with `texts` given, the text keys of those
     pages go there instead and the caller does that. `reading` gives a page's reading when the
-    caller has its own way to it. Whether the engine is there at all is the caller's check
-    (`engine.available()`), made once before."""
+    caller has its own way to it. `workers` pages are read at once, and stored in their order
+    by the calling thread; `journal` keeps each one as it is stored. Whether the engine is there
+    at all is the caller's check (`engine.available()`), made once before."""
     source = (template.id, template_revision(template, lists))
     total, read = len(page_ids), 0
     failed: dict[str, str] = {}
     found = {} if texts is None else texts
-    for number, pid in enumerate(page_ids, 1):
-        if should_stop is not None and should_stop():
-            break
-        if job.page_value_sources.get(pid) != source:
-            try:
-                values, text = (reading(pid) if reading is not None else
-                                _read_page(template, pid, page_image, engine, lists))
-            except (OSError, pdfium.PdfiumError, EngineUnavailable, RuntimeError) as error:
-                failed[pid] = f"Sayfa okunamadı: {error}"
+    if reading is None:
+        rendering = threading.Lock()  # pages are rendered one at a time (PDFium)
+
+        def render(pid: str) -> Image.Image:
+            with rendering:
+                return page_image(pid)
+
+        def reading(pid: str) -> PageReading:
+            return _read_page(template, pid, render, engine, lists)
+
+    def attempt(pid: str) -> PageReading | Exception | None:
+        """The page's reading, why it failed, or None when the job already has it."""
+        if job.page_value_sources.get(pid) == source:
+            return None
+        try:
+            return reading(pid)
+        except (OSError, pdfium.PdfiumError, EngineUnavailable, RuntimeError) as error:
+            return error
+
+    # closed at once when `progress` raises (a cancel), so no reader is left running
+    with closing(in_order(page_ids, attempt, workers, should_stop)) as outcomes:
+        for number, (pid, outcome) in enumerate(zip(page_ids, outcomes, strict=False), 1):
+            if isinstance(outcome, Exception):
+                failed[pid] = f"Sayfa okunamadı: {outcome}"
                 job.page_values[pid] = _unreadable(template, failed[pid])
                 job.page_value_sources.pop(pid, None)
-            else:
+            elif outcome is not None:
+                values, text = outcome
                 job.page_values[pid] = values
                 job.page_value_sources[pid] = source
                 if text is not None:
                     found[pid] = text
+                if journal is not None:
+                    journal.add(pid, source, values, text)
                 read += 1
-        if progress is not None:
-            progress(number, total)
+            if progress is not None:
+                progress(number, total)
     if texts is None:
         _note_mentions(job, template, page_ids, found)
     return ReadResult(read, failed)
@@ -264,7 +290,8 @@ class _ReadAhead:
     """Pages read at once for the bisect. A round of the search waits for its slowest page;
     meanwhile the free workers read the pages it may ask for next. Such a reading is kept
     here and reaches the job only when the search asks for that page, so what is read into
-    the job, and the result, are the same as without it."""
+    the job, and the result, are the same as without it. Several searches (one per stretch of
+    pages) may use it at once, each for its own pages."""
 
     def __init__(self, workers: int, read: Callable[[str], PageReading],
                  should_stop: Callable[[], bool] | None) -> None:
@@ -272,10 +299,12 @@ class _ReadAhead:
         self._workers = workers
         self._pool = ThreadPoolExecutor(workers)
         self._ahead: dict[str, Future[PageReading]] = {}
+        self._lock = threading.Lock()  # of `_ahead`
 
     def reading(self, pid: str) -> PageReading:
         """The page's reading: the one made or being made ahead, else read now."""
-        future = self._ahead.pop(pid, None)
+        with self._lock:
+            future = self._ahead.pop(pid, None)
         return self._read(pid) if future is None else future.result()
 
     def _read_ahead(self, pid: str) -> PageReading:
@@ -285,13 +314,14 @@ class _ReadAhead:
 
     def round(self, tasks: Sequence[Callable[[], Hashable]], then: Sequence[str]) -> list:
         """The results of `tasks`, run at once; free workers read the pages `then`."""
-        for pid, future in list(self._ahead.items()):
-            if future.cancel():  # not begun: the round goes first
-                del self._ahead[pid]
-        asked = [self._pool.submit(task) for task in tasks]
-        for pid in then if self._workers > 1 else ():
-            if pid not in self._ahead:
-                self._ahead[pid] = self._pool.submit(self._read_ahead, pid)
+        with self._lock:
+            for pid, future in list(self._ahead.items()):
+                if future.cancel():  # not begun: the round goes first
+                    del self._ahead[pid]
+            asked = [self._pool.submit(task) for task in tasks]
+            for pid in then if self._workers > 1 else ():
+                if pid not in self._ahead:
+                    self._ahead[pid] = self._pool.submit(self._read_ahead, pid)
         wait(asked)  # when one fails, the others still end before the caller goes on
         return [future.result() for future in asked]
 
@@ -309,83 +339,107 @@ def read_runs(
     progress: Callable[[int, int], None] | None = None,
     should_stop: Callable[[], bool] | None = None,
     lists=None,
+    journal: ReadJournal | None = None,
 ) -> ReadResult:
     """`read_pages` for "Değere göre böl": with `options.fast` on (and group keys to compare),
     only the pages the fast split needs are read (`pipeline.fastsplit`), searched within each
     stretch between existing hard boundaries; the others are returned as `skipped`. Off, every
-    page is read, as `read_pages` does. `progress` gets (pages read, pages in the range)."""
-    if options is None or not options.fast or not template.group_keys():
-        return read_pages(job, template, page_ids, page_image, engine, progress,
-                          should_stop, lists)
+    page is read, as `read_pages` does. `progress` gets (pages read, pages in the range).
+
+    With a `journal`, the pages an earlier read of it got to before it was cut off are taken
+    from there, and every page read is kept in it; the caller clears it once the job is saved."""
+    options = options or SplitOptions(fast=False, workers=1)
     source = (template.id, template_revision(template, lists))
+    # of the pages read now, for the names they mention
+    texts = journal.restore(job, source, page_ids) if journal is not None else {}
+    if not options.fast or not template.group_keys():
+        result = read_pages(job, template, page_ids, page_image, engine, progress, should_stop,
+                            lists, texts, workers=options.workers, journal=journal)
+        _note_mentions(job, template, page_ids, texts)
+        return result
     total, done = len(page_ids), 0
     read = 0
     failed: dict[str, str] = {}
     probed: set[str] = set()
-    texts: dict[str, str] = {}  # of the pages read now, for the names they mention
     same = _same_run(template)
-    segments = _segments(job, page_ids)
-    lock = threading.Lock()  # pages are rendered one at a time (PDFium); OCR runs in parallel
+    segments = [pages for _start, pages in _segments(job, page_ids)]
+    lock = threading.Lock()  # of the counts and sets above
+    rendering = threading.Lock()  # pages are rendered one at a time (PDFium)
 
     def render(pid: str) -> Image.Image:
-        with lock:
+        with rendering:
             return page_image(pid)
 
     def read_page(pid: str) -> PageReading:
         return _read_page(template, pid, render, engine, lists)
 
     ahead = _ReadAhead(options.workers, read_page, should_stop)
+
+    def run_key(pid: str) -> Hashable:
+        """The page's run key, read now (on a worker) if the job has no reading of it."""
+        nonlocal done, read
+        if should_stop is not None and should_stop():
+            raise _Stopped
+        result = read_pages(job, template, [pid], render, engine, lists=lists,
+                            texts=texts, reading=ahead.reading, journal=journal)
+        with lock:
+            read += result.read
+            failed.update(result.failed)
+            probed.add(pid)
+            done += 1
+            if progress is not None:
+                progress(done, total)
+            return None if pid in result.failed else _run_key(job, template, pid)
+
+    def identity(pid: str) -> Hashable:
+        run_key(pid)  # reads the page
+        return _identity(job, template, pid)
+
+    def search(pages: list[str]) -> None:
+        """Read what is needed to find the cuts of one stretch of pages."""
+        expected: list[str] = []  # what the search may ask for next
+
+        def expect(indices: list[int]) -> None:
+            expected[:] = [pages[i] for i in indices
+                           if job.page_value_sources.get(pages[i]) != source]
+
+        if options.bisect:
+            own: set[str] = set()  # the pages of this stretch read so far
+            relation = _Relation(job, template, pages, own)
+
+            def keys_at(indices: list[int]) -> list:
+                found = ahead.round([partial(identity, pages[i]) for i in indices], expected)
+                own.update(pages[i] for i in indices)
+                return found
+
+            bisect_runs(len(pages), keys_at, lookahead=options.lookahead,
+                        relation=lambda i, j: relation(pages[i], pages[j]), expect=expect)
+            return
+
+        def key_at(i: int) -> Hashable:
+            return ahead.round([partial(run_key, pages[i])], expected[:options.workers])[0]
+
+        # a new scanned file is a likely place for a cut (a hint: it never makes one)
+        files = [parse_page_id(pid)[0] for pid in pages]
+        hints = [1.0 if i and files[i] != files[i - 1] else 0.0 for i in range(len(pages))]
+        split_runs(len(pages), key_at, same, options, hints, expect)
+
+    stopped = False
     try:
-        for _start, pages in segments:
-            def key_at(i: int, pages=pages):
-                nonlocal done, read
-                if should_stop is not None and should_stop():
-                    raise _Stopped
-                pid = pages[i]
-                result = read_pages(job, template, [pid], render, engine, lists=lists,
-                                    texts=texts, reading=ahead.reading)
-                with lock:
-                    read += result.read
-                    failed.update(result.failed)
-                    probed.add(pid)
-                    done += 1
-                    if progress is not None:
-                        progress(done, total)
-                    return None if pid in result.failed else _run_key(job, template, pid)
-
-            if options.bisect:
-                def identity_at(i: int, pages=pages, key_at=key_at):
-                    key_at(i)  # reads the page
-                    return _identity(job, template, pages[i])
-
-                expected: list[str] = []  # what the search may ask for next
-
-                def expect(indices: list[int], pages=pages, expected=expected) -> None:
-                    expected[:] = [pages[i] for i in indices
-                                   if job.page_value_sources.get(pages[i]) != source]
-
-                def keys_at(indices: list[int], identity_at=identity_at,
-                            expected=expected) -> list:
-                    return ahead.round([partial(identity_at, i) for i in indices], expected)
-
-                relation = _Relation(job, template, pages, probed)
-                bisect_runs(len(pages), keys_at, lookahead=options.lookahead,
-                            relation=lambda i, j, relation=relation, pages=pages:
-                            relation(pages[i], pages[j]), expect=expect)
-                continue
-            # a new scanned file is a likely place for a cut (a hint: it never makes one)
-            files = [parse_page_id(pid)[0] for pid in pages]
-            hints = [1.0 if i and files[i] != files[i - 1] else 0.0 for i in range(len(pages))]
-            split_runs(len(pages), key_at, same, options, hints)
+        # The stretches are searched side by side: each search only waits for its pages, which
+        # the readers of `ahead` read, so a job with many cuts keeps them all busy.
+        for _ in in_order(segments, search, min(options.workers, len(segments))):
+            pass
     except _Stopped:
-        _note_mentions(job, template, page_ids, texts)
-        return ReadResult(read, failed)
+        stopped = True
     finally:
         ahead.close()
     _note_mentions(job, template, page_ids, texts)
+    if stopped:
+        return ReadResult(read, failed)
     if progress is not None:
         progress(total, total)
-    skipped = frozenset(pid for _start, pages in segments for pid in pages
+    skipped = frozenset(pid for pages in segments for pid in pages
                         if pid not in probed and job.page_value_sources.get(pid) != source)
     return ReadResult(read, failed, skipped)
 

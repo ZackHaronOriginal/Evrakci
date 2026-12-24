@@ -65,6 +65,10 @@ class Task(QRunnable):
     def cancel(self) -> None:
         self._cancel.set()
 
+    @property
+    def cancelled(self) -> bool:
+        return self._cancel.is_set()
+
     def _progress(self, done: int, total: int) -> None:
         if self._cancel.is_set():
             raise Cancelled()

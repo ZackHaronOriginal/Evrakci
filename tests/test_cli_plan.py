@@ -1,6 +1,7 @@
 import json
 import os
 
+import pytest
 from fakes import make_pdf, text_page
 
 from evrakci.cli import jobs, main
@@ -170,6 +171,33 @@ def test_plan_olustur_interrupt_saves_and_exits_130(tmp_path, capsys, monkeypatc
     plan = tmp_path / "p.json"
     assert run("is", "plan-olustur", job, "--sablon", tid, "--cikti", str(plan)) == 130
     assert "sürdürebilirsiniz" in capsys.readouterr().err and not plan.exists()
+
+
+def test_plan_olustur_goes_on_from_a_run_that_was_killed(tmp_path, capsys, monkeypatch):
+    run, last_line, tid = setup(tmp_path, capsys)
+    job = folder_job(tmp_path, run, last_line)
+    plan = tmp_path / "p.json"
+
+    class Killed(BaseException):
+        pass
+
+    class Dies(FakeEngine):
+        def read_region(self, image):
+            if not self.texts:
+                raise Killed
+            return super().read_region(image)
+
+    monkeypatch.setattr(jobs, "default_engine", lambda: Dies(["AAAA"]))
+    with monkeypatch.context() as patch, pytest.raises(Killed):
+        patch.setattr(jobs.JobStore, "save", lambda self, job: None)  # no time to save
+        run("is", "plan-olustur", job, "--sablon", tid, "--cikti", str(plan), "--hizli")
+    journal = list(tmp_path.rglob("okuma.jsonl"))
+    assert len(journal) == 1 and not plan.exists()
+    engine = FakeEngine(["BBBB", "BBBB"])  # only the pages left
+    monkeypatch.setattr(jobs, "default_engine", lambda: engine)
+    assert run("is", "plan-olustur", job, "--sablon", tid, "--cikti", str(plan), "--hizli") == 0
+    assert json.loads(plan.read_text(encoding="utf-8"))["groups"]
+    assert not journal[0].exists()
 
 
 def test_sec_kesim(tmp_path, capsys, monkeypatch):

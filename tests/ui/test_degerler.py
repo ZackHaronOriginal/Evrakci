@@ -1759,6 +1759,32 @@ def test_d10_a_read_is_stored_in_batches_but_undone_in_one_step(qtbot, setup, mo
                for d in ctl.documents())
 
 
+def test_documents_are_read_side_by_side_and_stored_in_their_order(qtbot, setup, monkeypatch):
+    import threading
+
+    from evrakci.ui import degerler
+
+    ctl, templates, _, _ = setup
+    count = len(ctl.documents())
+    assert count >= 2
+    meet = threading.Barrier(2)
+    first = iter(range(2))
+
+    class Meeting(FixedEngine):
+        def read_region(self, image):
+            if next(first, None) is not None:  # the first two reads wait for each other, which
+                meet.wait(10)  # breaks unless two readers are inside at once
+            return super().read_region(image)
+
+    monkeypatch.setattr(degerler, "default_workers", lambda: 2)
+    screen = _screen(qtbot, ctl, templates, engine=lambda: Meeting())
+    screen.read_values(only_missing=False)
+    qtbot.waitUntil(lambda: not screen.busy(), timeout=20000)
+    read = [tuple(result[0].page_ids) for result in screen._results]
+    assert read == [tuple(d.page_ids) for d in ctl.documents()][:len(read)]
+    assert not meet.broken and not ctl.job.read_errors
+
+
 def test_d10_an_edit_between_two_reads_keeps_their_steps_apart(qtbot, setup, monkeypatch):
     from evrakci.pipeline.job import job_to_dict
     from evrakci.ui import degerler

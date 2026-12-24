@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from contextlib import closing
 from pathlib import Path
 
 import pypdfium2 as pdfium
@@ -46,6 +47,7 @@ from evrakci.pipeline.plan import (
     summary_text,
     write_plan,
 )
+from evrakci.pipeline.readers import default_workers, in_order
 from evrakci.pipeline.render import render_page
 from evrakci.pipeline.review import needs_reading, store_reading
 from evrakci.pipeline.runs import failed_text, read_pages, read_runs, voted_values
@@ -662,13 +664,26 @@ def read_values(args: argparse.Namespace, store: JobStore) -> int:
     work = [item for item in work if item[2] is not None]
     if args.sadece_eksik:
         work = [item for item in work if _needs_reading(args, job, item[1], item[2], templates)]
+    for _number, _document, template_id in work:  # loaded here: the readers only look them up
+        _load_cached(args, template_id, templates)
+
+    def read(item):
+        _number, document, template_id = item
+        return _read_one(store, job, document, templates[template_id], templates, engine)
+
     try:
-        for done, (number, document, template_id) in enumerate(work, start=1):
-            print(f"\rOkunuyor: {done}/{len(work)} belge", end="", file=sys.stderr, flush=True)
-            line = _read_one(args, store, job, document, template_id, templates, engine)
-            print(f"{number}. belge{line}")
-            if done % 10 == 0:
-                store.save(job)  # keep progress if the run is stopped
+        if work:
+            print(f"\rOkunuyor: 1/{len(work)} belge", end="", file=sys.stderr, flush=True)
+        # many documents at once; they are stored and printed here, in their order
+        with closing(in_order(work, read, default_workers())) as outcomes:
+            for done, ((number, document, template_id), outcome) in enumerate(
+                    zip(work, outcomes, strict=True), start=1):
+                line = _keep_one(job, document, template_id, templates, outcome)
+                print(f"{number}. belge{line}")
+                print(f"\rOkunuyor: {min(done + 1, len(work))}/{len(work)} belge", end="",
+                      file=sys.stderr, flush=True)
+                if done % 10 == 0:
+                    store.save(job)  # keep progress if the run is stopped
     finally:
         if work:
             print(file=sys.stderr)
@@ -717,12 +732,14 @@ def make_plan(args: argparse.Namespace, store: JobStore) -> int:
     skipped: frozenset[str] = frozenset()
     lists = _label_lists(args)
     options = split_options(args)
+    journal = store.read_journal(job)
     try:
         if options.fast:  # one search over the range: it is saved when it ends or stops
             result = read_runs(job, template, page_ids, page_image, engine, options,
                                progress=lambda done, of: print(
                                    f"\rOkunuyor: {done} sayfa ({of} sayfanın)", end="",
-                                   file=sys.stderr, flush=True), lists=lists)
+                                   file=sys.stderr, flush=True), lists=lists,
+                               journal=journal)
             failed.update(result.failed)
             skipped = result.skipped
         for base in range(0, total if not options.fast else 0, PLAN_CHUNK):
@@ -731,7 +748,8 @@ def make_plan(args: argparse.Namespace, store: JobStore) -> int:
                       flush=True)
 
             result = read_pages(job, template, page_ids[base:base + PLAN_CHUNK], page_image,
-                                engine, progress=progress, lists=lists)
+                                engine, progress=progress, lists=lists,
+                                workers=options.workers)
             failed.update(result.failed)
             store.save(job)
         print(file=sys.stderr)
@@ -742,6 +760,8 @@ def make_plan(args: argparse.Namespace, store: JobStore) -> int:
         return 130
     finally:
         store.save(job)
+    if options.fast:
+        journal.clear()  # the job file has the readings
     plan = build_plan(job, template, page_ids, {b.id: b.file_name for b in job.batches},
                       lists, skipped)
     write_plan(plan, args.cikti)
@@ -795,20 +815,27 @@ def _needs_reading(args, job: Job, document: Document, template_id: str, templat
     return needs_reading(job, document, template, lists_of(templates))
 
 
-def _read_one(args, store, job, document, template_id, templates, engine) -> str:
-    """Read one document; problems are recorded on it and never stop the run."""
-    template = _load_cached(args, template_id, templates)
+def _read_one(store, job, document, template, templates, engine) -> dict | str:
+    """One document's values, or why it could not be read. Runs on a reader: the job stays as
+    it is until `_keep_one`."""
     if isinstance(template, str):
-        record_read_error(job, document, template_id, template)
-        return f": {template}"
+        return template
     try:
-        values = voted_values(job, template, document, lists_of(templates)) or read_document(
+        return voted_values(job, template, document, lists_of(templates)) or read_document(
             template, len(document.page_ids), _document_pages(store, job, document), engine,
             lists_of(templates),
         )
     except (EngineUnavailable, OSError, pdfium.PdfiumError) as error:
-        record_read_error(job, document, template_id, str(error))
-        return f": {error}"
+        return str(error)
+
+
+def _keep_one(job, document, template_id, templates, values: dict | str) -> str:
+    """Store what `_read_one` gave; problems are recorded on the document and never stop the
+    run. Returns the document's line."""
+    if isinstance(values, str):
+        record_read_error(job, document, template_id, values)
+        return f": {values}"
+    template = templates[template_id]
     store_reading(job, document, template.id, values,
                   template_revision(template, lists_of(templates)))
     values = current_values(job, document, template)

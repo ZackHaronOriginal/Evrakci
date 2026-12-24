@@ -6,14 +6,16 @@ import threading
 
 import pytest
 from fakes import job_from_kinds, make_pdf, text_page
+from PIL import Image
 from PySide6.QtCore import Qt
 
 from evrakci.pipeline.job import GroupMark
 from evrakci.pipeline.ocr.engine import EngineUnavailable, Reading
+from evrakci.pipeline.runs import read_pages
 from evrakci.pipeline.store import JobStore
 from evrakci.pipeline.templates.model import Section
 from evrakci.pipeline.templates.store import TemplateStore
-from evrakci.ui import kontrol_paint
+from evrakci.ui import kontrol_group, kontrol_paint
 from evrakci.ui.controller import JobController
 from evrakci.ui.kontrol import KontrolScreen
 from evrakci.ui.kontrol_group import NO_KEYS_TEXT, GroupDialog
@@ -186,6 +188,24 @@ def test_stopping_the_read_keeps_what_was_read(qtbot, monkeypatch, setup):
     assert "Okunan sayfalar saklandı" in dialog.error.text()
     assert 1 <= len(ctl.job.page_values) < 6  # the first page was in the engine when it stopped
     assert not ctl.job.group_marks and len(ctl.documents()) == 1
+
+
+def test_a_read_that_was_killed_goes_on_from_the_journal(qtbot, monkeypatch, setup):
+    """What the window left behind when it was killed: a journal, and a job without readings."""
+    screen, ctl, _templates, template = setup
+    ids = ctl.job.ordered_page_ids()
+    journal = ctl.store.read_journal(ctl.job)
+    other = ctl.store.load(ctl.job.id)
+    read_pages(other, template, ids[:4], lambda _pid: Image.new("L", (800, 1100), 255),
+               FakeEngine(["1111", "1111", "2222", "2222"]), journal=journal)
+    assert journal.path.is_file() and not ctl.job.page_values
+    monkeypatch.setattr(kontrol_group, "_last_options", kontrol_group.SplitOptions(fast=False))
+    screen.engine = lambda: FakeEngine(["3333", "3333"])  # only the two pages left are read
+    _drive(qtbot, monkeypatch)
+    screen.group_by_value()
+    assert [len(d.page_ids) for d in ctl.documents()] == [2, 2, 2]
+    qtbot.waitUntil(lambda: not journal.path.exists(), timeout=20000)  # the job file has it all
+    assert len(ctl.store.load(ctl.job.id).page_values) == 6
 
 
 def test_an_engine_that_is_not_there_says_so_and_changes_nothing(qtbot, monkeypatch, setup):

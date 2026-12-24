@@ -135,11 +135,3 @@ def test_batches_with_few_keys_in_any_order_match_the_true_cuts(seed):
             keys.append(key)
     result, _ = bisect(keys)
     assert list(result.cuts) == cuts
-
-
-def test_the_worker_count_follows_the_computer(monkeypatch):
-    from evrakci.pipeline import fastsplit
-
-    for processors, workers in ((None, 3), (2, 3), (8, 6), (64, 8)):
-        monkeypatch.setattr(fastsplit.os, "cpu_count", lambda n=processors: n)
-        assert fastsplit.SplitOptions().workers == workers

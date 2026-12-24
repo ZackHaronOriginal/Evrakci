@@ -25,6 +25,8 @@ from evrakci.pipeline.job import (
     page_id,
     parse_page_id,
 )
+from evrakci.pipeline.journal import FILE_NAME as JOURNAL_NAME
+from evrakci.pipeline.journal import ReadJournal
 
 Progress = Callable[[int, int], None]
 
@@ -80,6 +82,11 @@ class JobStore:
 
     def batch_files(self, job: Job) -> dict[str, Path]:
         return {batch.id: self.batch_file(job, batch) for batch in job.batches}
+
+    def read_journal(self, job: Job) -> ReadJournal:
+        """The journal of the job's running or cut-off "Değere göre böl" read."""
+        return ReadJournal(self._job_dir(job.id) / JOURNAL_NAME, self.batch_files(job),
+                           job.rotations)
 
     def create_job(
         self, name: str, pdf_paths: Sequence[Path], progress: Progress | None = None

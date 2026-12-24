@@ -17,6 +17,13 @@ def _private_ui_settings(tmp_path, monkeypatch):
     monkeypatch.setenv("EVRAKCI_UI_AYARLAR", str(tmp_path / "ui-ayarlar.ini"))
 
 
+@pytest.fixture(autouse=True)
+def _one_reader(monkeypatch):
+    """Pages are read one at a time unless a test asks for more: many fake engines answer in a
+    fixed order, and the tests must not depend on the computer's processors."""
+    monkeypatch.setattr("evrakci.pipeline.readers.processors", lambda: 1)
+
+
 def _look():
     from PySide6.QtWidgets import QApplication
 

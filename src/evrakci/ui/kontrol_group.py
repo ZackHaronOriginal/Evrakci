@@ -32,6 +32,7 @@ from evrakci.pipeline.fastsplit import SplitOptions
 from evrakci.pipeline.job import job_from_dict, job_to_dict, parse_page_id
 from evrakci.pipeline.ocr.engine import EngineUnavailable
 from evrakci.pipeline.plan import build_plan, summary_text
+from evrakci.pipeline.readers import default_workers
 from evrakci.pipeline.render import render_page
 from evrakci.pipeline.runs import failed_text, read_runs
 from evrakci.pipeline.templates.label_lists import lists_of
@@ -65,6 +66,7 @@ class GroupDialog(QDialog):
         self.task: Task | None = None
         self._stop = threading.Event()
         self._copy = None  # the job copy the worker reads into
+        self._journal = None  # keeps the readings on disk until the job file has them
         self._failed: dict[str, str] = {}  # pages the last read could not read (page id -> why)
         self._skipped: frozenset[str] = frozenset()  # pages the fast split left unread
 
@@ -176,7 +178,7 @@ class GroupDialog(QDialog):
     def options(self) -> SplitOptions:
         return SplitOptions(self.fast.isChecked(), self.bisect.isChecked(), self.max_span.value(),
                             self.lookahead.value(), self.hints.isChecked(),
-                            self.predict.isChecked(), _last_options.workers)
+                            self.predict.isChecked(), default_workers())
 
     # -- state ----------------------------------------------------------------------------------
     def template(self) -> Template | None:
@@ -235,6 +237,7 @@ class GroupDialog(QDialog):
         rotations = dict(job.rotations)
         page_ids = list(self._page_ids)
         self._copy = copy
+        journal = self._journal = self.controller.store.read_journal(job)
         self._stop.clear()
         stop = self._stop
         failed = self._failed = {}
@@ -251,7 +254,8 @@ class GroupDialog(QDialog):
             if reason:
                 raise EngineUnavailable(reason)
             result = read_runs(copy, template, page_ids, page_image, engine, options,
-                               progress=progress, should_stop=stop.is_set, lists=self._lists)
+                               progress=progress, should_stop=stop.is_set, lists=self._lists,
+                               journal=journal)
             failed.update(result.failed)
             self._skipped = result.skipped  # read on the window thread once the task is done
             return not stop.is_set()
@@ -296,6 +300,9 @@ class GroupDialog(QDialog):
         if not finished:
             self._stopped_text()
             return
+        journal = self._journal  # done with, once the job file on disk has the readings
+        self.controller.saver.when_idle(lambda ok, _error: journal.clear() if ok else None,
+                                        announce=False)
         template = self.template()
         job = self.controller.job
         plan = build_plan(job, template, self._page_ids, {b.id: b.file_name for b in job.batches},

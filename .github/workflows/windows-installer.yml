@@ -32,7 +32,7 @@ concurrency:
 
 env:
   # vcpkg commit that builds Tesseract (also the baseline in packaging/vcpkg/vcpkg.json).
-  VCPKG_COMMIT: ec48c11eae9448c8c6e7739d93e06fa2433aa95f
+  VCPKG_COMMIT: feda6451d757809494f0e84cc9bf5cf42fee2ea6
   TRIPLET: x64-windows-static-release
 
 jobs:

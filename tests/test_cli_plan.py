@@ -6,6 +6,7 @@ from fakes import make_pdf, text_page
 
 from evrakci.cli import jobs, main
 from evrakci.pipeline.ocr.engine import EngineUnavailable, Reading
+from evrakci.pipeline.render import OpenPages
 
 
 def setup(tmp_path, capsys):
@@ -297,13 +298,13 @@ def test_plan_olustur_hizli_reads_fewer_pages_for_the_same_plan(tmp_path, capsys
 
     engine = ByPage([])
     engine.order = []
-    real = jobs.render_page
+    real = OpenPages.render
 
-    def render(path, index, rotation=0):
+    def render(self, path, index, rotation=0):
         engine.order.append(index)
-        return real(path, index, rotation)
+        return real(self, path, index, rotation)
 
-    monkeypatch.setattr(jobs, "render_page", render)
+    monkeypatch.setattr(OpenPages, "render", render)
     monkeypatch.setattr(jobs, "default_engine", lambda: engine)
     plan = tmp_path / "plan.json"
     assert run("is", "plan-olustur", job, "--sablon", tid, "--cikti", str(plan), "--hizli",

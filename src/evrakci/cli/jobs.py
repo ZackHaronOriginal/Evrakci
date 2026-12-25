@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 from contextlib import closing
 from pathlib import Path
 
@@ -36,6 +37,7 @@ from evrakci.pipeline.job import (
     parse_page_id,
     repeated_files,
 )
+from evrakci.pipeline.journal import ReadJournal
 from evrakci.pipeline.ocr.engine import EngineUnavailable
 from evrakci.pipeline.ocr.tesseract import default_engine, default_tessdata
 from evrakci.pipeline.ocr.textlayer import add_text_layer
@@ -48,9 +50,16 @@ from evrakci.pipeline.plan import (
     write_plan,
 )
 from evrakci.pipeline.readers import default_workers, in_order
-from evrakci.pipeline.render import render_page
+from evrakci.pipeline.render import OpenPages, render_page
 from evrakci.pipeline.review import needs_reading, store_reading
-from evrakci.pipeline.runs import failed_text, read_pages, read_runs, voted_values
+from evrakci.pipeline.runs import (
+    ReadResult,
+    failed_text,
+    note_mentions,
+    read_pages,
+    read_runs,
+    voted_values,
+)
 from evrakci.pipeline.select import (
     FARKLI_BY,
     FARKLI_REFERENCE,
@@ -637,15 +646,18 @@ def remove_template(args: argparse.Namespace, store: JobStore) -> int:
     return 0
 
 
-def _document_pages(store: JobStore, job: Job, document: Document):
+def _document_pages(store: JobStore, job: Job, document: Document, render=render_page):
     files = store.batch_files(job)
 
     def page_image(index: int):
         pid = document.page_ids[index]
         batch_id, page_index = parse_page_id(pid)
-        return render_page(files[batch_id], page_index, job.rotations.get(pid, 0))
+        return render(files[batch_id], page_index, job.rotations.get(pid, 0))
 
     return page_image
+
+
+SAVE_SHARE = 20  # a big job is saved less often: a save each 20 times as long as one takes
 
 
 def read_values(args: argparse.Namespace, store: JobStore) -> int:
@@ -669,21 +681,27 @@ def read_values(args: argparse.Namespace, store: JobStore) -> int:
 
     def read(item):
         _number, document, template_id = item
-        return _read_one(store, job, document, templates[template_id], templates, engine)
+        return _read_one(store, job, document, templates[template_id], templates, engine,
+                         open_pages.render)
 
+    saved, saving = time.monotonic(), 0.0  # when the last save ended, how long it took
+    open_pages = OpenPages()
     try:
         if work:
             print(f"\rOkunuyor: 1/{len(work)} belge", end="", file=sys.stderr, flush=True)
         # many documents at once; they are stored and printed here, in their order
-        with closing(in_order(work, read, default_workers())) as outcomes:
+        with open_pages, closing(in_order(work, read, default_workers())) as outcomes:
             for done, ((number, document, template_id), outcome) in enumerate(
                     zip(work, outcomes, strict=True), start=1):
                 line = _keep_one(job, document, template_id, templates, outcome)
                 print(f"{number}. belge{line}")
                 print(f"\rOkunuyor: {min(done + 1, len(work))}/{len(work)} belge", end="",
                       file=sys.stderr, flush=True)
-                if done % 10 == 0:
+                start = time.monotonic()
+                if done % 10 == 0 and start - saved >= SAVE_SHARE * saving:
                     store.save(job)  # keep progress if the run is stopped
+                    saved = time.monotonic()
+                    saving = saved - start
     finally:
         if work:
             print(file=sys.stderr)
@@ -692,7 +710,26 @@ def read_values(args: argparse.Namespace, store: JobStore) -> int:
     return 0
 
 
-PLAN_CHUNK = 25  # pages read between two saves
+NAMES_REACH = 25  # with every page read, a firm name is looked for in this many pages together
+
+
+def _read_every_page(job: Job, template: Template, page_ids: list[str], page_image,
+                     open_pages: OpenPages, engine, workers: int, lists,
+                     journal: ReadJournal) -> ReadResult:
+    """Read the pages, going on where a read that was cut off had got to."""
+    total = len(page_ids)
+
+    def progress(done: int, _of: int) -> None:
+        print(f"\rOkunuyor: {done}/{total} sayfa", end="", file=sys.stderr, flush=True)
+
+    texts = journal.restore(job, (template.id, template_revision(template, lists)), page_ids)
+    try:
+        with open_pages:
+            return read_pages(job, template, page_ids, page_image, engine, progress=progress,
+                              lists=lists, texts=texts, workers=workers, journal=journal)
+    finally:  # also when it is stopped: a page that is read is not read again
+        for base in range(0, total, NAMES_REACH):
+            note_mentions(job, template, page_ids[base:base + NAMES_REACH], texts)
 
 
 def make_plan(args: argparse.Namespace, store: JobStore) -> int:
@@ -723,35 +760,29 @@ def make_plan(args: argparse.Namespace, store: JobStore) -> int:
         raise UserError(reason)
     files = store.batch_files(job)
 
+    open_pages = OpenPages()
+
     def page_image(pid: str):
         batch_id, index = parse_page_id(pid)
-        return render_page(files[batch_id], index, job.rotations.get(pid, 0))
+        return open_pages.render(files[batch_id], index, job.rotations.get(pid, 0))
 
     total = len(page_ids)
-    failed: dict[str, str] = {}
     skipped: frozenset[str] = frozenset()
     lists = _label_lists(args)
     options = split_options(args)
     journal = store.read_journal(job)
     try:
-        if options.fast:  # one search over the range: it is saved when it ends or stops
-            result = read_runs(job, template, page_ids, page_image, engine, options,
-                               progress=lambda done, of: print(
-                                   f"\rOkunuyor: {done} sayfa ({of} sayfanın)", end="",
-                                   file=sys.stderr, flush=True), lists=lists,
-                               journal=journal)
-            failed.update(result.failed)
+        if options.fast:  # one search over the range
+            with open_pages:
+                result = read_runs(job, template, page_ids, page_image, engine, options,
+                                   progress=lambda done, of: print(
+                                       f"\rOkunuyor: {done} sayfa ({of} sayfanın)", end="",
+                                       file=sys.stderr, flush=True), lists=lists,
+                                   journal=journal)
             skipped = result.skipped
-        for base in range(0, total if not options.fast else 0, PLAN_CHUNK):
-            def progress(done: int, _of: int, base: int = base) -> None:
-                print(f"\rOkunuyor: {base + done}/{total} sayfa", end="", file=sys.stderr,
-                      flush=True)
-
-            result = read_pages(job, template, page_ids[base:base + PLAN_CHUNK], page_image,
-                                engine, progress=progress, lists=lists,
-                                workers=options.workers)
-            failed.update(result.failed)
-            store.save(job)
+        else:
+            result = _read_every_page(job, template, page_ids, page_image, open_pages, engine,
+                                      options.workers, lists, journal)
         print(file=sys.stderr)
     except KeyboardInterrupt:
         store.save(job)
@@ -760,8 +791,8 @@ def make_plan(args: argparse.Namespace, store: JobStore) -> int:
         return 130
     finally:
         store.save(job)
-    if options.fast:
-        journal.clear()  # the job file has the readings
+    failed = result.failed
+    journal.clear()  # the job file has the readings
     plan = build_plan(job, template, page_ids, {b.id: b.file_name for b in job.batches},
                       lists, skipped)
     write_plan(plan, args.cikti)
@@ -815,15 +846,15 @@ def _needs_reading(args, job: Job, document: Document, template_id: str, templat
     return needs_reading(job, document, template, lists_of(templates))
 
 
-def _read_one(store, job, document, template, templates, engine) -> dict | str:
+def _read_one(store, job, document, template, templates, engine, render) -> dict | str:
     """One document's values, or why it could not be read. Runs on a reader: the job stays as
     it is until `_keep_one`."""
     if isinstance(template, str):
         return template
     try:
         return voted_values(job, template, document, lists_of(templates)) or read_document(
-            template, len(document.page_ids), _document_pages(store, job, document), engine,
-            lists_of(templates),
+            template, len(document.page_ids), _document_pages(store, job, document, render),
+            engine, lists_of(templates),
         )
     except (EngineUnavailable, OSError, pdfium.PdfiumError) as error:
         return str(error)

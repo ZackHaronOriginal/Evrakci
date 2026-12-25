@@ -11,6 +11,7 @@ from PySide6.QtCore import Qt
 
 from evrakci.pipeline.job import GroupMark
 from evrakci.pipeline.ocr.engine import EngineUnavailable, Reading
+from evrakci.pipeline.render import OpenPages
 from evrakci.pipeline.runs import read_pages
 from evrakci.pipeline.store import JobStore
 from evrakci.pipeline.templates.model import Section
@@ -313,8 +314,6 @@ def test_a_page_that_cannot_be_read_is_counted_and_the_rest_is_grouped(qtbot, mo
 def full_read_by_default():
     """The dialog tests read every page (their fake engine answers in call order); the fast
     split's own tests turn it on."""
-    from evrakci.ui import kontrol_group
-
     saved = kontrol_group._last_options
     kontrol_group._last_options = kontrol_group.SplitOptions(fast=False)
     yield
@@ -323,8 +322,6 @@ def full_read_by_default():
 
 @pytest.fixture
 def keep_fast_options():
-    from evrakci.ui import kontrol_group
-
     saved = kontrol_group._last_options
     yield
     kontrol_group._last_options = saved
@@ -332,22 +329,20 @@ def keep_fast_options():
 
 def test_hizli_bolme_reads_fewer_pages_and_gives_the_same_documents(qtbot, monkeypatch, setup,
                                                                     keep_fast_options):
-    from evrakci.ui import kontrol_group
-
     screen, ctl, _templates, template = setup
     keys = ["11111111"] * 4 + ["22222222"] * 2
     rendered = []
-    real = kontrol_group.render_page
+    real = OpenPages.render
 
-    def render(path, index, rotation=0):
+    def render(self, path, index, rotation=0):
         rendered.append(index)
-        return real(path, index, rotation)
+        return real(self, path, index, rotation)
 
     class ByPage(FakeEngine):
         def read_region(self, image):
             return Reading(keys[rendered[-1]], 0.95)
 
-    monkeypatch.setattr(kontrol_group, "render_page", render)
+    monkeypatch.setattr(OpenPages, "render", render)
     screen.engine = lambda: ByPage([])
 
     def fast_then_apply(dialog):
@@ -382,8 +377,6 @@ def test_hizli_bolme_reads_fewer_pages_and_gives_the_same_documents(qtbot, monke
 
 
 def test_hizli_bolme_with_the_range_rule_is_on_by_default(qtbot, setup, keep_fast_options):
-    from evrakci.ui import kontrol_group
-
     kontrol_group._last_options = kontrol_group.SplitOptions()
     screen, ctl, _templates, template = setup
     dialog = GroupDialog(ctl, {template.id: template}, ctl.job.ordered_page_ids(), template.id,

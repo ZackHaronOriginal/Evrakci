@@ -33,7 +33,7 @@ from evrakci.pipeline.job import job_from_dict, job_to_dict, parse_page_id
 from evrakci.pipeline.ocr.engine import EngineUnavailable
 from evrakci.pipeline.plan import build_plan, summary_text
 from evrakci.pipeline.readers import default_workers
-from evrakci.pipeline.render import render_page
+from evrakci.pipeline.render import OpenPages
 from evrakci.pipeline.runs import failed_text, read_runs
 from evrakci.pipeline.templates.label_lists import lists_of
 from evrakci.pipeline.templates.model import Template, template_revision
@@ -245,17 +245,20 @@ class GroupDialog(QDialog):
         options = _last_options = self.options()
         self._skipped = frozenset()
 
+        open_pages = OpenPages()
+
         def page_image(pid: str):
             batch_id, index = parse_page_id(pid)
-            return render_page(files[batch_id], index, rotations.get(pid, 0))
+            return open_pages.render(files[batch_id], index, rotations.get(pid, 0))
 
         def run(progress):
             reason = engine.available()  # the probe can be slow: here, not on the window thread
             if reason:
                 raise EngineUnavailable(reason)
-            result = read_runs(copy, template, page_ids, page_image, engine, options,
-                               progress=progress, should_stop=stop.is_set, lists=self._lists,
-                               journal=journal)
+            with open_pages:
+                result = read_runs(copy, template, page_ids, page_image, engine, options,
+                                   progress=progress, should_stop=stop.is_set,
+                                   lists=self._lists, journal=journal)
             failed.update(result.failed)
             self._skipped = result.skipped  # read on the window thread once the task is done
             return not stop.is_set()

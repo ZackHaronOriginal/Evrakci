@@ -90,7 +90,7 @@ def _unreadable(template: Template, problem: str) -> dict[str, VariableValue]:
             for v in template.variables}
 
 
-def _note_mentions(job: Job, template: Template, page_ids: Sequence[str],
+def note_mentions(job: Job, template: Template, page_ids: Sequence[str],
                    texts: Mapping[str, str]) -> None:
     """Look for the trusted firm names of the pages in the text of the pages read now (the text
     is not kept, so a later run does not search these pages again)."""
@@ -189,7 +189,7 @@ def read_pages(
             if progress is not None:
                 progress(number, total)
     if texts is None:
-        _note_mentions(job, template, page_ids, found)
+        note_mentions(job, template, page_ids, found)
     return ReadResult(read, failed)
 
 
@@ -355,7 +355,7 @@ def read_runs(
     if not options.fast or not template.group_keys():
         result = read_pages(job, template, page_ids, page_image, engine, progress, should_stop,
                             lists, texts, workers=options.workers, journal=journal)
-        _note_mentions(job, template, page_ids, texts)
+        note_mentions(job, template, page_ids, texts)
         return result
     total, done = len(page_ids), 0
     read = 0
@@ -434,7 +434,7 @@ def read_runs(
         stopped = True
     finally:
         ahead.close()
-    _note_mentions(job, template, page_ids, texts)
+    note_mentions(job, template, page_ids, texts)
     if stopped:
         return ReadResult(read, failed)
     if progress is not None:

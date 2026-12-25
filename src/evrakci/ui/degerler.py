@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Mapping
+from contextlib import closing
 
 import pypdfium2 as pdfium
 from PySide6.QtCore import QByteArray, QEvent, QModelIndex, QSize, Qt, QTimer, Signal
@@ -39,7 +40,7 @@ from evrakci.pipeline.cuts import (
 from evrakci.pipeline.job import Job, parse_page_id
 from evrakci.pipeline.ocr.engine import EngineUnavailable
 from evrakci.pipeline.readers import default_workers, in_order
-from evrakci.pipeline.render import render_page
+from evrakci.pipeline.render import OpenPages, render_page
 from evrakci.pipeline.review import (
     REQUIRED_EMPTY,
     can_revert,
@@ -1911,6 +1912,8 @@ class DegerlerScreen(QWidget):
                 self._engine_reason = str(EngineUnavailable(reason))  # said as it is
                 raise EngineUnavailable(reason)
 
+            open_pages = OpenPages()
+
             def read(item):
                 document, template_id, template = item
                 if template is None:
@@ -1920,7 +1923,7 @@ class DegerlerScreen(QWidget):
                 def page_image(index):
                     pid = document.page_ids[index]
                     batch_id, page = parse_page_id(pid)
-                    return render_page(files[batch_id], page, rotations.get(pid, 0))
+                    return open_pages.render(files[batch_id], page, rotations.get(pid, 0))
 
                 try:
                     values = (voted_values(job, template, document, lists)
@@ -1934,10 +1937,12 @@ class DegerlerScreen(QWidget):
             progress(0, len(work))
             # many documents at once, their results in the documents' order; after a cancel the
             # documents already being read are still kept
-            for result in in_order(work, read, default_workers(), lambda: task.cancelled):
-                results.append(result)
-                if not task.cancelled:
-                    progress(len(results), len(work))
+            outcomes = in_order(work, read, default_workers(), lambda: task.cancelled)
+            with open_pages, closing(outcomes):
+                for result in outcomes:
+                    results.append(result)
+                    if not task.cancelled:
+                        progress(len(results), len(work))
             progress(len(results), len(work))  # raises when the read was cancelled
             return results
 

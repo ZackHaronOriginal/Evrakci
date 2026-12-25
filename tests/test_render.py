@@ -1,8 +1,13 @@
+from concurrent.futures import ThreadPoolExecutor
+
 import pikepdf
+import pypdfium2 as pdfium
+import pytest
 from fakes import make_pdf, text_page
 from PIL import Image
 
-from evrakci.pipeline.render import mm_box_to_pixels, render_page
+from evrakci.pipeline.pdfium_lock import PDFIUM_LOCK
+from evrakci.pipeline.render import OpenPages, _plain_grey_scan, mm_box_to_pixels, render_page
 
 
 def test_rotation_applied(tmp_path):
@@ -73,3 +78,73 @@ def test_true_page_sizes_are_not_marked(tmp_path):
     assert OVERSAMPLED not in render_page(a4, 0).info
     low = Image.new("L", (800, 1130), 255)  # a real 96 dpi scan of an A4 page
     assert OVERSAMPLED not in render_page(make_pdf(tmp_path / "low.pdf", [low], dpi=96), 0).info
+
+
+def _scan(mode: str) -> Image.Image:
+    """A noisy made-up scan with lines on it, 200 dpi."""
+    noise = Image.effect_noise((1654, 2339), 60).point(lambda v: min(255, v + 90))
+    for y in range(100, 2200, 90):
+        noise.paste(20, (150, y, 150 + (y * 7) % 1200, y + 26))
+    if mode == "RGB":
+        return Image.merge("RGB", [noise, noise.point(lambda v: v * 2 // 3), noise])
+    return noise.convert(mode)
+
+
+@pytest.mark.parametrize("mode, quick", [("L", True), ("RGB", False), ("1", False)])
+@pytest.mark.parametrize("dpi", [300, 97])
+def test_a_grey_scan_is_rendered_quickly_with_the_same_pixels(tmp_path, mode, quick, dpi):
+    path = tmp_path / "scan.pdf"
+    _scan(mode).save(path, resolution=200)
+    with PDFIUM_LOCK:
+        pdf = pdfium.PdfDocument(str(path))
+        page = pdf[0]
+        plain = page.render(scale=dpi / 72, grayscale=True).to_pil().convert("L")
+        assert _plain_grey_scan(page) is quick
+        page.close()
+        pdf.close()
+    image = render_page(path, 0, dpi=dpi)
+    assert image.mode == "L" and image.size == plain.size
+    assert image.tobytes() == plain.tobytes()
+
+
+def test_a_grey_scan_with_text_on_it_keeps_the_plain_grey_way(tmp_path):
+    """Letters are smoothed differently in colour: only pages of pictures go the quick way."""
+    path = tmp_path / "scan.pdf"
+    _scan("L").save(path, resolution=200)
+    with pikepdf.open(path, allow_overwriting_input=True) as pdf:
+        page = pdf.pages[0]
+        page.contents_add(b"BT /F1 40 Tf 60 400 Td (Deneme) Tj ET")
+        page.Resources.Font = pikepdf.Dictionary(F1=pikepdf.Dictionary(
+            Type=pikepdf.Name.Font, Subtype=pikepdf.Name.Type1,
+            BaseFont=pikepdf.Name.Helvetica))
+        pdf.save(path)
+    with PDFIUM_LOCK:
+        pdf = pdfium.PdfDocument(str(path))
+        page = pdf[0]
+        plain = page.render(scale=300 / 72, grayscale=True).to_pil().convert("L")
+        assert not _plain_grey_scan(page)
+        page.close()
+        pdf.close()
+    assert render_page(path, 0).tobytes() == plain.tobytes()
+
+
+def test_open_pages_renders_like_render_page_and_keeps_a_few_files_open(tmp_path):
+    paths = [make_pdf(tmp_path / f"{n}.pdf", [text_page(f"{n} {k}") for k in range(2)])
+             for n in range(OpenPages.KEPT + 2)]
+    with OpenPages() as pages:
+        for index in (1, 0):
+            for path in paths:
+                assert (pages.render(path, index, 90, 60).tobytes()
+                        == render_page(path, index, 90, 60).tobytes())
+        assert len(pages._open) == OpenPages.KEPT
+        with pytest.raises((OSError, pdfium.PdfiumError)):
+            pages.render(tmp_path / "missing.pdf", 0)
+    assert not pages._open
+
+
+def test_open_pages_from_many_threads(tmp_path):
+    path = make_pdf(tmp_path / "a.pdf", [text_page(str(n)) for n in range(6)])
+    alone = [render_page(path, n, dpi=60).tobytes() for n in range(6)]
+    with OpenPages() as pages, ThreadPoolExecutor(4) as pool:
+        found = list(pool.map(lambda n: pages.render(path, n % 6, dpi=60).tobytes(), range(24)))
+    assert found == alone * 4

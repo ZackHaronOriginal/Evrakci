@@ -43,14 +43,46 @@ def _oversample(page: pdfium.PdfPage, dpi: int) -> float | None:
     return dpi / best
 
 
+def _plain_grey_scan(page: pdfium.PdfPage) -> bool:
+    """The page is nothing but pictures of 8-bit grey: no text, drawing, note or transparency.
+    PDFium then gives the same pixels in colour as in grey, about three times as fast (for a
+    grey result it first converts every pixel of the picture)."""
+    if (pdfium.raw.FPDFPage_GetAnnotCount(page) or pdfium.raw.FPDFPage_HasTransparency(page)
+            or page.formenv):
+        return False
+    found = pdfium.raw.FPDF_IMAGEOBJ_METADATA()
+    count = pdfium.raw.FPDFPage_CountObjects(page)
+    for number in range(count):
+        item = pdfium.raw.FPDFPage_GetObject(page, number)
+        if (pdfium.raw.FPDFPageObj_GetType(item) != pdfium.raw.FPDF_PAGEOBJ_IMAGE
+                or not pdfium.raw.FPDFImageObj_GetImageMetadata(item, page, found)
+                or found.colorspace != pdfium.raw.FPDF_COLORSPACE_DEVICEGRAY
+                or found.bits_per_pixel != 8):
+            return False
+    return count > 0
+
+
+def _grey(page: pdfium.PdfPage, scale: float) -> Image.Image:
+    """The page rendered in grey."""
+    if _plain_grey_scan(page):
+        return Image.fromarray(page.render(scale=scale).to_numpy()[:, :, 0].copy())
+    return page.render(scale=scale, grayscale=True).to_pil().convert("L")
+
+
 def _render(page: pdfium.PdfPage, dpi: int) -> Image.Image:
     """The page at `dpi` of its paper size, so that millimetres on the image are millimetres
     on paper even when the scan's resolution tag is wrong (see papersize)."""
     paper = paper_scale(page)
-    image = page.render(scale=dpi / 72 * paper, grayscale=True).to_pil().convert("L")
+    image = _grey(page, dpi / 72 * paper)
     factor = _oversample(page, dpi) if paper == 1.0 else None
     if factor is not None:
         image.info[OVERSAMPLED] = factor
+    return image
+
+
+def _turned(image: Image.Image, rotation: int) -> Image.Image:
+    if rotation % 360:
+        return image.rotate(-(rotation % 360), expand=True, fillcolor=255)
     return image
 
 
@@ -66,9 +98,7 @@ def render_page(batch_file: Path, index: int, rotation: int = 0, dpi: int = DPI)
                 page.close()
         finally:
             pdf.close()
-    if rotation % 360:
-        image = image.rotate(-(rotation % 360), expand=True, fillcolor=255)
-    return image
+    return _turned(image, rotation)
 
 
 class PageRenderer:
@@ -94,9 +124,7 @@ class PageRenderer:
                 image = _render(page, dpi)
             finally:
                 page.close()
-        if rotation % 360:
-            image = image.rotate(-(rotation % 360), expand=True, fillcolor=255)
-        return image
+        return _turned(image, rotation)
 
     def paper_scale(self, index: int) -> float:
         """See `papersize.paper_scale`: multiply by its inverse to go from pixels of `render`
@@ -107,6 +135,39 @@ class PageRenderer:
                 return paper_scale(page)
             finally:
                 page.close()
+
+
+class OpenPages:
+    """`render_page` for a read of many pages, from any thread: the PDFs stay open until it is
+    closed, as finding a page in a PDF of thousands takes half as long as rendering it. Only
+    the last ones used are kept, for a job of thousands of small files."""
+
+    KEPT = 8
+
+    def __init__(self) -> None:
+        self._open: dict[Path, PageRenderer] = {}  # the last used one at the end
+
+    def __enter__(self) -> OpenPages:
+        return self
+
+    def __exit__(self, *exc) -> None:
+        with PDFIUM_LOCK:
+            while self._open:
+                self._close_oldest()
+
+    def _close_oldest(self) -> None:
+        self._open.pop(next(iter(self._open))).__exit__()
+
+    def render(self, path: Path, index: int, rotation: int = 0, dpi: int = DPI) -> Image.Image:
+        with PDFIUM_LOCK:
+            pages = self._open.pop(path, None)
+            if pages is None:
+                pages = PageRenderer(path).__enter__()
+                if len(self._open) >= self.KEPT:
+                    self._close_oldest()
+            self._open[path] = pages
+            image = pages.render(index, dpi=dpi)
+        return _turned(image, rotation)
 
 
 def mm_box_to_pixels(

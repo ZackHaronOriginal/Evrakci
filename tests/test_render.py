@@ -142,6 +142,18 @@ def test_open_pages_renders_like_render_page_and_keeps_a_few_files_open(tmp_path
     assert not pages._open
 
 
+def test_open_pages_opens_the_pdfs_anew_now_and_then(tmp_path, monkeypatch):
+    """PDFium keeps every scan it has rendered while a PDF is open: 2 GB on 2,600 pages."""
+    path = make_pdf(tmp_path / "a.pdf", [text_page(), text_page("B")])
+    monkeypatch.setattr(OpenPages, "ANEW_AFTER", 4)
+    opened = []
+    with OpenPages() as pages:
+        for n in range(9):
+            pages.render(path, n % 2, dpi=20)
+            opened.append(pages._open[path])
+    assert [opened.index(pdf) for pdf in opened] == [0, 0, 0, 0, 4, 4, 4, 4, 8]
+
+
 def test_open_pages_from_many_threads(tmp_path):
     path = make_pdf(tmp_path / "a.pdf", [text_page(str(n)) for n in range(6)])
     alone = [render_page(path, n, dpi=60).tobytes() for n in range(6)]

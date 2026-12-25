@@ -140,26 +140,37 @@ class PageRenderer:
 class OpenPages:
     """`render_page` for a read of many pages, from any thread: the PDFs stay open until it is
     closed, as finding a page in a PDF of thousands takes half as long as rendering it. Only
-    the last ones used are kept, for a job of thousands of small files."""
+    the last ones used are kept, for a job of thousands of small files; and all are opened
+    anew now and then, as PDFium keeps the scan of every page it has rendered (0.75 MB and
+    more each) for as long as the PDF is open."""
 
     KEPT = 8
+    ANEW_AFTER = 32  # pages
 
     def __init__(self) -> None:
         self._open: dict[Path, PageRenderer] = {}  # the last used one at the end
+        self._rendered = 0  # pages, since all were opened anew
 
     def __enter__(self) -> OpenPages:
         return self
 
     def __exit__(self, *exc) -> None:
         with PDFIUM_LOCK:
-            while self._open:
-                self._close_oldest()
+            self._close_all()
+
+    def _close_all(self) -> None:
+        while self._open:
+            self._close_oldest()
 
     def _close_oldest(self) -> None:
         self._open.pop(next(iter(self._open))).__exit__()
 
     def render(self, path: Path, index: int, rotation: int = 0, dpi: int = DPI) -> Image.Image:
         with PDFIUM_LOCK:
+            if self._rendered >= self.ANEW_AFTER:
+                self._close_all()
+                self._rendered = 0
+            self._rendered += 1
             pages = self._open.pop(path, None)
             if pages is None:
                 pages = PageRenderer(path).__enter__()

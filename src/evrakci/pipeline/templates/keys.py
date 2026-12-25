@@ -10,14 +10,25 @@ from functools import lru_cache
 
 from evrakci.pipeline.templates.model import turkish_upper
 
+KEPT_KEY = 100  # a longer text (a whole page) is not asked for again
+
 
 def compare_key(text: str, equivalents: Sequence[tuple[str, str]]) -> str:
     """What two readings are compared by: NFC, Turkish upper case, equivalents applied
     (longest find first), then only letters and digits."""
+    make = _kept_key if len(text) <= KEPT_KEY else _make_key
+    return make(text, tuple(map(tuple, equivalents)))
+
+
+def _make_key(text: str, equivalents: tuple[tuple[str, str], ...]) -> str:
     upper = turkish_upper(unicodedata.normalize("NFC", text))
     for find, replace in sorted(equivalents, key=lambda pair: -len(pair[0])):
         upper = upper.replace(turkish_upper(find), turkish_upper(replace))
-    return "".join(c for c in upper if c.isalnum())
+    return "".join(filter(str.isalnum, upper))
+
+
+# The words of a page are asked for again for every label, a value in every grouping round.
+_kept_key = lru_cache(maxsize=1 << 15)(_make_key)
 
 
 @lru_cache(maxsize=4096)

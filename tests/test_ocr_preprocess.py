@@ -107,3 +107,14 @@ def test_a_box_on_a_grey_screen_becomes_black_on_white():
     out = whiten(img)
     assert out.getpixel((30, 20)) == 0 and out.getpixel((150, 5)) == 255
     assert set(out.getdata()) == {0, 255}
+
+
+def test_line_height_counts_the_ink_of_each_row_exactly():
+    """The rows were once summed one byte at a time: the heights must stay the same."""
+    from evrakci.pipeline.ocr.preprocess import line_height
+
+    image = Image.new("L", (300, 200), 255)
+    for top, tall in ((20, 24), (70, 24), (120, 18), (160, 2)):
+        image.paste(0, (30, top, 260, top + tall))
+    assert line_height(image) == 24
+    assert line_height(Image.new("L", (30, 20), 255)) is None

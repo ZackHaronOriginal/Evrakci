@@ -14,7 +14,7 @@ from PIL import Image
 
 from evrakci.pipeline.ocr.engine import OcrEngine, Word
 from evrakci.pipeline.ocr.metrics import normalize
-from evrakci.pipeline.ocr.preprocess import line_height
+from evrakci.pipeline.ocr.preprocess import as_gray, line_height
 from evrakci.pipeline.render import DPI, mm_box_to_pixels
 from evrakci.pipeline.templates.keys import compare_key, distance
 from evrakci.pipeline.templates.label_lists import resolved_labels
@@ -159,7 +159,7 @@ def _find(section: Section, page: Image.Image, lines: list[Line], labels: list[s
 def _value_box(section: Section, match: LabelMatch, page: Image.Image) -> Box | None:
     """The pixel area a label section's value is read from: its value region, or strip."""
     anchor = section.anchor
-    gray = page.convert("L")
+    gray = as_gray(page)
     if anchor.strip:
         region = value_region(match, anchor, page.size)
         if region is not None:
@@ -256,7 +256,7 @@ def read_document(
     def bands_of(index: int, page: Image.Image) -> BandLines:
         def lines_in(search: Box) -> Iterator[list[Line]]:
             if index not in grays:
-                grays[index] = page.convert("L")
+                grays[index] = as_gray(page)
             bands = small_text_bands(grays[index], search)
             if poorly_read(lines_of(index, page)):
                 bands += page_tiles(search, page.size)

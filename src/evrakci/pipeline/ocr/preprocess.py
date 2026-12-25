@@ -5,6 +5,7 @@ Applied the same way to every engine when a comparison asks for it.
 
 from __future__ import annotations
 
+import numpy as np
 from PIL import Image, ImageOps
 
 # Search range and step for skew, in degrees.
@@ -26,9 +27,14 @@ _MIN_LINE_PX = 3  # shorter ink runs are rules and specks
 _PIECE_SHARE = 3  # a run under a third of the tallest is a piece of a line
 
 
+def as_gray(image: Image.Image) -> Image.Image:
+    """The image in grey; one that is grey already is not copied (do not change it)."""
+    return image if image.mode == "L" else image.convert("L")
+
+
 def binarize(image: Image.Image) -> Image.Image:
     """Black and white with Otsu's threshold."""
-    gray = image.convert("L")
+    gray = as_gray(image)
     histogram = gray.histogram()
     total = sum(histogram)
     weighted_total = sum(i * count for i, count in enumerate(histogram))
@@ -79,9 +85,7 @@ def estimate_skew(image: Image.Image) -> float:
 def line_height(image: Image.Image) -> int | None:
     """The middle height of the text lines in a crop, in pixels, or None without text."""
     ink = binarize(image)
-    width, height = ink.size
-    data = ink.tobytes()
-    rows = [width - sum(data[y * width : (y + 1) * width]) / 255 for y in range(height)]
+    rows = np.count_nonzero(np.asarray(ink) == 0, axis=1).tolist()  # ink pixels of each row
     columns = ink.point(lambda v: 255 - v).getbbox()  # the text, not the empty rest of the crop
     if columns is None:
         return None
@@ -105,7 +109,7 @@ def line_height(image: Image.Image) -> int | None:
 def fit_for_ocr(image: Image.Image) -> Image.Image:
     """Scale small lines up to OCR_LINE_PX (bicubic, capped), make a grey background white
     and add a white border."""
-    image = image.convert("L")
+    image = as_gray(image)
     tall = line_height(image)
     if tall is not None and tall < OCR_LINE_PX:
         scale = min(OCR_MAX_SCALE, OCR_LINE_PX / tall)

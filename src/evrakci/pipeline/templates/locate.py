@@ -13,6 +13,7 @@ import numpy as np
 from PIL import Image
 
 from evrakci.pipeline.ocr.engine import Word
+from evrakci.pipeline.ocr.preprocess import as_gray
 from evrakci.pipeline.render import DPI
 from evrakci.pipeline.templates.keys import bounded_distance, compare_key
 from evrakci.pipeline.templates.model import Anchor
@@ -322,7 +323,7 @@ def _clip(box: tuple[int, int, int, int], size: tuple[int, int]) -> Box | None:
 
 def _ink(gray: Image.Image, box: Box) -> np.ndarray:
     """Binarised crop: True where there is ink."""
-    return np.asarray(gray.convert("L").crop(box)) < INK_LEVEL
+    return np.asarray(as_gray(gray.crop(box))) < INK_LEVEL
 
 
 def _first_wide_gap(columns: np.ndarray, gap_px: int, min_ink_px: int = 1) -> int | None:

@@ -50,7 +50,7 @@ from evrakci.pipeline.mentions import (
     page_text_key,
 )
 from evrakci.pipeline.ocr.engine import EngineUnavailable, OcrEngine
-from evrakci.pipeline.readers import in_order
+from evrakci.pipeline.readers import ask_for_full_speed, in_order
 from evrakci.pipeline.templates.keys import compare_key, distance
 from evrakci.pipeline.templates.model import Template, template_revision
 from evrakci.pipeline.templates.read import REPEATED, read_document
@@ -297,6 +297,7 @@ class _ReadAhead:
                  should_stop: Callable[[], bool] | None) -> None:
         self._read, self._should_stop = read, should_stop
         self._workers = workers
+        ask_for_full_speed()
         self._pool = ThreadPoolExecutor(workers)
         self._ahead: dict[str, Future[PageReading]] = {}
         self._lock = threading.Lock()  # of `_ahead`

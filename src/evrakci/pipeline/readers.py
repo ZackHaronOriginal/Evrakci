@@ -16,7 +16,7 @@ from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 from typing import TypeVar
 
-__all__ = ["default_workers", "free_memory_mb", "in_order", "processors"]
+__all__ = ["ask_for_full_speed", "default_workers", "free_memory_mb", "in_order", "processors"]
 
 READER_MB = 250  # one Tesseract process (90 MB on a dense page), its page images, and room
 SPARE_MB = 1024  # left for the window, the system and other programs
@@ -40,6 +40,31 @@ class _MemoryStatus(ctypes.Structure):
                 *((name, ctypes.c_ulonglong) for name in (
                     "total", "available", "total_page", "available_page", "total_virtual",
                     "available_virtual", "available_extended"))]
+
+
+class _PowerThrottling(ctypes.Structure):
+    """PROCESS_POWER_THROTTLING_STATE of the Windows API."""
+
+    _fields_ = [("version", ctypes.c_ulong), ("control", ctypes.c_ulong),
+                ("state", ctypes.c_ulong)]
+
+
+def ask_for_full_speed() -> None:
+    """Windows 11 may keep the work of a hidden or minimised window on the slow cores at a low
+    speed; a pile that is being read is waited for. Best effort, and nothing elsewhere. (The
+    Tesseract that stays loaded asks for itself, see packaging/reader.)"""
+    if sys.platform != "win32":
+        return
+    try:
+        kernel = ctypes.WinDLL("kernel32")
+        kernel.GetCurrentProcess.restype = ctypes.c_void_p
+        kernel.SetProcessInformation.argtypes = [
+            ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_ulong]
+        state = _PowerThrottling(version=1, control=1, state=0)  # execution speed: not held back
+        kernel.SetProcessInformation(kernel.GetCurrentProcess(), 4, ctypes.byref(state),
+                                     ctypes.sizeof(state))
+    except (OSError, AttributeError):
+        pass
 
 
 def free_memory_mb() -> int | None:
@@ -85,6 +110,7 @@ def in_order(items: Iterable[Item], read: Callable[[Item], Result], workers: int
                 return
             yield read(item)
         return
+    ask_for_full_speed()
     waiting = iter(items)
     pending: deque = deque()
     pool = ThreadPoolExecutor(workers)

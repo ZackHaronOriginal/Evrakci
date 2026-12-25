@@ -19,6 +19,7 @@
 #ifdef _WIN32
 #include <fcntl.h>
 #include <io.h>
+#include <windows.h>
 #endif
 
 namespace {
@@ -49,6 +50,18 @@ std::unique_ptr<Pix, FreePix> readPixels(int width, int height, int channels) {
   return pix;
 }
 
+#ifdef _WIN32
+// Windows 11 may keep the work of a hidden or minimised window on the slow cores at a low
+// speed. A pile that is being read is waited for: ask for full speed (refused: no harm).
+void askForFullSpeed() {
+  PROCESS_POWER_THROTTLING_STATE state = {};
+  state.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
+  state.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
+  state.StateMask = 0;
+  SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &state, sizeof state);
+}
+#endif
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -57,6 +70,7 @@ int main(int argc, char **argv) {
     return 2;
   }
 #ifdef _WIN32
+  askForFullSpeed();
   _setmode(_fileno(stdin), _O_BINARY);
   _setmode(_fileno(stdout), _O_BINARY);
 #endif

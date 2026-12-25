@@ -244,7 +244,8 @@ def ascii_copy_root(windows: bool | None = None, short_path=None) -> Path:
     First the user's own local app folder, through its short 8.3 path (or what `short_path`
     makes of it). Only when that is not ASCII, a private folder under ProgramData (an ASCII
     path): its random name is kept in the user's own profile, so no other user can guess it or
-    create it in advance.
+    create it in advance. It has no folder of ours above it: the first user to run Evrakçı would
+    own that one, and could put another folder in the place of this one.
     """
     configured = os.environ.get("EVRAKCI_ASCII_KOK")
     if configured:
@@ -256,17 +257,16 @@ def ascii_copy_root(windows: bool | None = None, short_path=None) -> Path:
     short = (short_path or _windows_short_path)(local) if windows else local
     if str(short).isascii():
         return short
-    shared = Path(os.environ.get("ProgramData", r"C:\ProgramData")) / "Evrakci"
-    shared.mkdir(parents=True, exist_ok=True)
+    shared = Path(os.environ.get("ProgramData", r"C:\ProgramData"))
     record = local.parent / "ascii-klasoru.txt"
     try:
         name = record.read_text(encoding="utf-8").strip()
     except OSError:
         name = ""
-    if re.fullmatch(r"u-[0-9a-f]{32}", name) and (shared / name).is_dir():
+    if re.fullmatch(r"Evrakci-[0-9a-f]{32}", name) and (shared / name).is_dir():
         return shared / name
     while True:
-        name = f"u-{uuid.uuid4().hex}"
+        name = f"Evrakci-{uuid.uuid4().hex}"
         if _make_private_dir(shared / name):
             record.write_text(name, encoding="utf-8")
             return shared / name

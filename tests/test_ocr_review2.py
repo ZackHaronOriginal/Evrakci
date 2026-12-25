@@ -37,6 +37,7 @@ def test_ascii_root_prefers_the_users_own_local_folder(tmp_path, monkeypatch):
 def test_shared_fallback_folder_is_private(tmp_path, monkeypatch):
     monkeypatch.delenv("EVRAKCI_ASCII_KOK", raising=False)
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "Şükrü"))
+    (tmp_path / "pd").mkdir()
     monkeypatch.setenv("ProgramData", str(tmp_path / "pd"))
     root = tesseract.ascii_copy_root(windows=True, short_path=lambda p: p)  # no short names
     assert root.is_relative_to(tmp_path / "pd")

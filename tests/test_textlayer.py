@@ -151,6 +151,7 @@ def test_reads_for_a_windows_user_with_turkish_letters_in_the_name(tmp_path, mon
 
     monkeypatch.delenv("EVRAKCI_ASCII_KOK", raising=False)
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "Şükrü" / "Local"))
+    (tmp_path / "pd").mkdir()
     monkeypatch.setenv("ProgramData", str(tmp_path / "pd"))
     folder = tmp_path / "Şükrü" / "Programs" / "tessdata"
     shutil.copytree(system_tessdata(), folder)

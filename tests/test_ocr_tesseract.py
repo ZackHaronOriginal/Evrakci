@@ -151,6 +151,7 @@ def test_a_data_copy_goes_where_the_full_path_is_ascii(tmp_path, monkeypatch):
 
     monkeypatch.delenv("EVRAKCI_ASCII_KOK", raising=False)
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "Şükrü" / "Local"))
+    (tmp_path / "pd").mkdir()
     monkeypatch.setenv("ProgramData", str(tmp_path / "pd"))
     folder = tmp_path / "Şükrü" / "tessdata"
     folder.mkdir(parents=True)

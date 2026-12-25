@@ -141,8 +141,10 @@ begin
   if LoadStringsFromFile(RecordFile, Lines) and (GetArrayLength(Lines) > 0) then
   begin
     Name := Trim(Lines[0]);
-    if (Length(Name) = 34) and (Copy(Name, 1, 2) = 'u-') then
-      DelTree(ExpandConstant('{commonappdata}\Evrakci\') + Name, True, True, True);
+    // 'Evrakci-' and 32 letters and digits: never a path to anything else.
+    if (Length(Name) = 40) and (Copy(Name, 1, 8) = 'Evrakci-') and (Pos('\', Name) = 0)
+      and (Pos('/', Name) = 0) then
+      DelTree(ExpandConstant('{commonappdata}\') + Name, True, True, True);
   end;
   DeleteFile(RecordFile);
 end;

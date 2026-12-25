@@ -4,16 +4,18 @@
 //
 // Starting tesseract and loading the language data takes about as long as reading a value, so
 // Evrakci keeps one of these for each page it reads at once. A request on stdin is a line
-// "PSM WIDTH HEIGHT CHANNELS" (channels: 1 grey, 3 RGB) and then the raw pixels, row by row.
-// The answer on stdout is a line "ok BYTES" and that many bytes of the same table as
-// `tesseract --dpi 300 --psm PSM ... tsv` (without its headings), or the line "failed". Every page is
-// read as by a freshly started tesseract. It ends when stdin does.
+// "FORMAT PSM DPI WIDTH HEIGHT CHANNELS" (format: tsv or hocr; channels: 1 grey, 3 RGB) and then
+// the raw pixels, row by row. The answer on stdout is a line "ok BYTES" and that many bytes of
+// what `tesseract --dpi DPI --psm PSM ... FORMAT` gives for the page (without the headings of
+// the table, or what stands around the page in an hOCR file), or the line "failed". Every page
+// is read as by a freshly started tesseract. It ends when stdin does.
 #include <leptonica/allheaders.h>
 #include <tesseract/baseapi.h>
 
 #include <cstdio>
 #include <cstring>
 #include <memory>
+#include <string>
 #include <vector>
 
 #ifdef _WIN32
@@ -78,12 +80,13 @@ int main(int argc, char **argv) {
   if (api.Init(argc > 2 ? argv[2] : nullptr, argv[1], tesseract::OEM_DEFAULT) != 0) {
     return 3;
   }
-  api.SetVariable("user_defined_dpi", "300");
   char request[80];
   while (fgets(request, sizeof request, stdin)) {
-    int psm, width, height, channels;
-    if (sscanf(request, "%d %d %d %d", &psm, &width, &height, &channels) != 4 ||
-        psm < 0 || psm >= tesseract::PSM_COUNT || width < 1 || height < 1 ||
+    char format[5];
+    int psm, dpi, width, height, channels;
+    if (sscanf(request, "%4s %d %d %d %d %d", format, &psm, &dpi, &width, &height,
+               &channels) != 6 ||
+        (strcmp(format, "tsv") != 0 && strcmp(format, "hocr") != 0) || psm < 0 || psm >= tesseract::PSM_COUNT || width < 1 || height < 1 ||
         (channels != 1 && channels != 3)) {
       return 4;
     }
@@ -91,16 +94,17 @@ int main(int argc, char **argv) {
     if (!pix) {
       return 5;
     }
+    api.SetVariable("user_defined_dpi", std::to_string(dpi).c_str());
     api.SetPageSegMode(static_cast<tesseract::PageSegMode>(psm));
     api.SetImage(pix.get());
-    std::unique_ptr<const char[]> table;
+    std::unique_ptr<const char[]> answer;
     if (api.Recognize(nullptr) >= 0) {
-      table.reset(api.GetTSVText(0));
+      answer.reset(format[0] == 't' ? api.GetTSVText(0) : api.GetHOCRText(0));
     }
-    if (table) {
-      const size_t size = strlen(table.get());
+    if (answer) {
+      const size_t size = strlen(answer.get());
       printf("ok %zu\n", size);
-      fwrite(table.get(), 1, size, stdout);
+      fwrite(answer.get(), 1, size, stdout);
     } else {
       puts("failed");
     }

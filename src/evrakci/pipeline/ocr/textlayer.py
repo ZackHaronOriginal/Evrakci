@@ -17,6 +17,7 @@ import pikepdf
 import pypdfium2 as pdfium
 from ocrmypdf import exceptions
 
+from evrakci.pipeline.ocr import layer_plugin
 from evrakci.pipeline.ocr.engine import EngineUnavailable
 from evrakci.pipeline.ocr.tesseract import (
     TessData,
@@ -27,15 +28,13 @@ from evrakci.pipeline.ocr.tesseract import (
     prepare_tessdata,
 )
 from evrakci.pipeline.pdfium_lock import PDFIUM_LOCK
+from evrakci.pipeline.readers import default_workers
 from evrakci.pipeline.render import DPI
 
 PDFA_FALLBACK_NOTE = "PDF/A doğrulanamadı; normal PDF yazıldı"
 
 # OCRmyPDF logs warnings in English to the console; staff only see our Turkish messages.
 logging.getLogger("ocrmypdf").setLevel(logging.ERROR)
-
-# TESSDATA_PREFIX is process-wide, so only one text-layer call may change it at a time.
-_ENV_LOCK = threading.Lock()
 
 
 @dataclass(frozen=True)
@@ -71,42 +70,76 @@ def ascii_temp_dir(
     return Path(tempfile.mkdtemp(prefix="ocr-", dir=parent))
 
 
-@contextmanager
-def _tessdata_prefix(folder: Path | None):
-    """For one call: point Tesseract at its data, and put the Tesseract we found first on PATH.
+class _Environment:
+    """While text-layer calls run: points Tesseract at its data, and puts the Tesseract we found
+    first on PATH.
 
     OCRmyPDF finds Tesseract only through PATH, and the copy bundled with the installed app
-    is never on PATH. Both variables are process-wide, so changes are made under a lock.
+    is never on PATH. These variables are process-wide: the first call sets them, the last one
+    puts them back, and a call with other language data waits for those running.
     """
-    with _ENV_LOCK:
-        names = ("TESSDATA_PREFIX", "PATH", "TEMP", "TMP")
-        previous = {name: os.environ.get(name) for name in names}
-        previous_tempdir = tempfile.tempdir
-        temp = ascii_temp_dir()
-        if temp is not None:
-            os.environ["TEMP"] = os.environ["TMP"] = str(temp)
-            # Process-wide: other threads also use this folder while OCR runs (harmless).
-            tempfile.tempdir = str(temp)
-        if folder is not None:
-            os.environ["TESSDATA_PREFIX"] = str(ascii_safe_dir(folder))
-        binary = find_tesseract()
-        if binary is not None:
-            os.environ["PATH"] = os.pathsep.join([str(binary.parent), previous["PATH"] or ""])
+
+    NAMES = ("TESSDATA_PREFIX", "PATH", "TEMP", "TMP")
+
+    def __init__(self) -> None:
+        self._changed = threading.Condition()
+        self._users = 0
+        self._folder: Path | None = None
+
+    @contextmanager
+    def use(self, folder: Path | None):
+        with self._changed:
+            self._changed.wait_for(lambda: not self._users or self._folder == folder)
+            if not self._users:
+                self._set(folder)
+            self._users += 1
         try:
             yield
         finally:
-            if temp is not None:  # page images of scans never stay behind
-                shutil.rmtree(temp, ignore_errors=True)
-            tempfile.tempdir = previous_tempdir
-            for name, value in previous.items():
-                if value is None:
-                    os.environ.pop(name, None)
-                else:
-                    os.environ[name] = value
+            with self._changed:
+                self._users -= 1
+                if not self._users:
+                    self._put_back()
+                    self._changed.notify_all()
+
+    def _set(self, folder: Path | None) -> None:
+        self._folder = folder
+        self._previous = {name: os.environ.get(name) for name in self.NAMES}
+        self._previous_tempdir = tempfile.tempdir
+        self._temp = None
+        try:
+            self._temp = ascii_temp_dir()
+            if self._temp is not None:
+                os.environ["TEMP"] = os.environ["TMP"] = str(self._temp)
+                # Process-wide: other threads also use this folder while OCR runs (harmless).
+                tempfile.tempdir = str(self._temp)
+            if folder is not None:
+                os.environ["TESSDATA_PREFIX"] = str(ascii_safe_dir(folder))
+            binary = find_tesseract()
+            if binary is not None:
+                os.environ["PATH"] = os.pathsep.join(
+                    [str(binary.parent), self._previous["PATH"] or ""])
+        except BaseException:
+            self._put_back()
+            raise
+
+    def _put_back(self) -> None:
+        if self._temp is not None:  # page images of scans never stay behind
+            shutil.rmtree(self._temp, ignore_errors=True)
+        tempfile.tempdir = self._previous_tempdir
+        for name, value in self._previous.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+
+
+_ENVIRONMENT = _Environment()
+_PREPARING = threading.Lock()  # two calls never copy the same missing files at once
 
 
 def _run(src: Path, dst: Path, tessdata: TessData, output_type: str, jobs: int | None):
-    with _tessdata_prefix(tessdata.folder):
+    with _ENVIRONMENT.use(tessdata.folder):
         return ocrmypdf.ocr(
             src,
             dst,
@@ -118,7 +151,8 @@ def _run(src: Path, dst: Path, tessdata: TessData, output_type: str, jobs: int |
             # Scanners' own hidden text (often wrong on Turkish letters) is read again in
             # Turkish; visible text in born-digital pages is kept.
             mode="redo",
-            jobs=jobs,
+            jobs=jobs or default_workers(),
+            plugins=[layer_plugin.__name__],
             # Threads by default; EVRAKCI_OCR_SURECLER=1 uses worker processes instead (the
             # Windows smoke test checks that the frozen app can start them).
             use_threads=os.environ.get("EVRAKCI_OCR_SURECLER") != "1",
@@ -172,7 +206,8 @@ def _add_layer(src: Path, dst: Path, tessdata: TessData, pdfa: bool,
                jobs: int | None) -> TextLayerResult:
     try:
         if tessdata.folder is not None:
-            prepare_tessdata(tessdata.folder)
+            with _PREPARING:
+                prepare_tessdata(tessdata.folder)
         reason = ""
         try:
             code = _run(src, dst, tessdata, "pdfa-2" if pdfa else "pdf", jobs)

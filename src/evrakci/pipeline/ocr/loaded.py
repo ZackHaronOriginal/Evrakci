@@ -2,7 +2,7 @@
 
 Starting Tesseract and loading its language data takes about as long as reading a value, so one
 of these programs stays open for each page that is read at once and reads page after page. It
-gives the table `tesseract` gives. Whatever goes wrong with it, the caller starts Tesseract
+gives what `tesseract` gives. Whatever goes wrong with it, the caller starts Tesseract
 itself, as it does where the program is missing.
 """
 
@@ -39,21 +39,22 @@ class _Reader:
             command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             env={**os.environ, "OMP_THREAD_LIMIT": "1"}, **options)
 
-    def read(self, image: Image.Image, psm: int, timeout: float) -> bytes | None:
-        """The table of the words on the image; None when the program could not read it."""
+    def read(self, image: Image.Image, psm: int, timeout: float, form: str,
+             dpi: int) -> bytes | None:
+        """The image's words as `form`; None when the program could not read it."""
         limit = threading.Timer(timeout, self._process.kill)
         limit.daemon = True
         limit.start()
         try:
-            head = f"{psm} {image.width} {image.height} {CHANNELS[image.mode]}\n"
+            head = f"{form} {psm} {dpi} {image.width} {image.height} {CHANNELS[image.mode]}\n"
             self._process.stdin.write(head.encode("ascii"))
             self._process.stdin.write(image.tobytes())
             self._process.stdin.flush()
             status, _, size = self._process.stdout.readline().partition(b" ")
             if status != b"ok":
                 return None
-            table = self._process.stdout.read(int(size))
-            return table if len(table) == int(size) else None
+            answer = self._process.stdout.read(int(size))
+            return answer if len(answer) == int(size) else None
         except (OSError, ValueError):  # it ended: the pipe is broken
             return None
         finally:
@@ -86,8 +87,9 @@ class LoadedReaders:
         weakref.finalize(self, _close_all, self._free)  # also when the program ends
 
     def read(self, command: Sequence[str], image: Image.Image, psm: int, timeout: float,
-             options: dict) -> bytes | None:
-        """The table of the image's words, or None: then Tesseract itself has to read it."""
+             options: dict, form: str = "tsv", dpi: int = 300) -> bytes | None:
+        """The image's words as a table ("tsv") or as the page part of an hOCR file ("hocr"),
+        or None: then Tesseract itself has to read it."""
         if image.mode not in CHANNELS:
             return None
         command = tuple(command)
@@ -101,15 +103,15 @@ class LoadedReaders:
                 reader = _Reader(command, options)
             except OSError:
                 return None
-        table = reader.read(image, psm, timeout)
+        answer = reader.read(image, psm, timeout, form, dpi)
         with self._lock:
-            keep = table is not None and command == self._command
+            keep = answer is not None and command == self._command
             if keep:
                 self._free.append(reader)
                 self._watch()
         if not keep:
             reader.close()
-        return table
+        return answer
 
     def _watch(self) -> None:
         """Look again later for readers nobody uses (called with the lock held)."""

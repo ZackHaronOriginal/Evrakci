@@ -1,4 +1,6 @@
 import shutil
+import threading
+import time
 
 import openpyxl
 import pikepdf
@@ -9,6 +11,7 @@ from fakes import add_text, make_pdf, qr_page, text_page
 from evrakci.pipeline.exporting import ExportError, export_job, may_delete_after_export
 from evrakci.pipeline.ocr.engine import EngineUnavailable, Word
 from evrakci.pipeline.ocr.textlayer import TextLayerResult
+from evrakci.pipeline.readers import Places
 from evrakci.pipeline.store import JobStore
 from evrakci.pipeline.templates.model import Anchor, Section, Template
 
@@ -30,6 +33,14 @@ def _job(tmp_path):
     return store, job
 
 
+@pytest.fixture
+def in_turn(monkeypatch):
+    """One document at a time, for fakes that answer by the order of the calls."""
+    from evrakci.pipeline import exporting
+
+    monkeypatch.setattr(exporting, "default_workers", lambda: 1)
+
+
 def test_export_writes_documents_and_index_with_progress(tmp_path):
     store, job = _job(tmp_path)
     seen = []
@@ -40,7 +51,7 @@ def test_export_writes_documents_and_index_with_progress(tmp_path):
     assert ("write", 2, 2) in seen
 
 
-def test_layer_results_are_recorded_and_failures_name_what_was_done(tmp_path):
+def test_layer_results_are_recorded_and_failures_name_what_was_done(tmp_path, in_turn):
     store, job = _job(tmp_path)
     calls = []
 
@@ -68,6 +79,84 @@ def test_layer_results_are_recorded_and_failures_name_what_was_done(tmp_path):
     cells = {row[0].value: row[1].value for row in summary.iter_rows()}
     assert cells["Dışa aktarma zamanı"] == format_time(
         datetime.fromisoformat(job.last_export.at))
+
+
+def _many(tmp_path, monkeypatch, documents=6):
+    """A job of one-page documents, exported with four pages at once."""
+    from evrakci.pipeline import exporting
+
+    monkeypatch.setattr(exporting, "default_workers", lambda: 4)
+    pages = [page for n in range(documents) for page in (text_page(str(n)), qr_page())][:-1]
+    store = JobStore(tmp_path / "jobs")
+    return store, store.create_job("İş", [make_pdf(tmp_path / "in.pdf", pages)])
+
+
+def test_documents_get_their_layer_side_by_side_in_their_own_order(tmp_path, monkeypatch):
+    store, job = _many(tmp_path, monkeypatch)
+    together = threading.Barrier(4, timeout=10)
+    seen = []
+
+    def layer(src, dst, tessdata=None, **kwargs):
+        number = int(src.stem[-3:])
+        if number <= 4:
+            together.wait()  # only passes when four documents are worked on at once
+        shutil.copy(src, dst)
+        return TextLayerResult(dst, False, f"not {number}")
+
+    result = export_job(job, store.batch_files(job), {}, tmp_path / "out", engine=Ok(),
+                        add_layer=layer,
+                        progress=lambda stage, done, total: seen.append((stage, done)))
+    assert [i.pdfa_note for i in result.items] == [f"not {n}" for n in range(1, 7)]
+    assert [done for stage, done in seen if stage == "layer"] == list(range(7))
+    assert not list((tmp_path / "out").glob("**/*.gecici"))
+
+
+def test_a_failed_document_leaves_the_later_ones_as_written(tmp_path, monkeypatch):
+    store, job = _many(tmp_path, monkeypatch)
+    later = threading.Event()
+
+    def layer(src, dst, tessdata=None, **kwargs):
+        number = int(src.stem[-3:])
+        if number == 2:
+            later.wait(10)  # the third is finished before the second fails
+            raise EngineUnavailable("disk dolu")
+        dst.write_bytes(b"katman")
+        if number == 3:
+            later.set()
+        return TextLayerResult(dst, True)
+
+    with pytest.raises(ExportError) as error:
+        export_job(job, store.batch_files(job), {}, tmp_path / "out", engine=Ok(),
+                   add_layer=layer)
+    assert "belge_002.pdf: disk dolu" in str(error.value)
+    assert "metin katmanı eklenenler: belge_001.pdf." in str(error.value)
+    written = {p.name: p.read_bytes() for p in (tmp_path / "out").iterdir()}
+    assert written["belge_001.pdf"] == b"katman" and written["belge_003.pdf"][:4] == b"%PDF"
+    assert not [name for name in written if name.endswith(".gecici")]
+
+
+def test_a_stopped_export_begins_no_document_that_waits_for_a_place(tmp_path, monkeypatch):
+    store, job = _many(tmp_path, monkeypatch)
+    from evrakci.pipeline import exporting
+
+    monkeypatch.setattr(exporting, "Places", lambda count: Places(1))
+    begun = []
+
+    def layer(src, dst, tessdata=None, **kwargs):
+        begun.append(src.name)
+        time.sleep(0.2)
+        shutil.copy(src, dst)
+        return TextLayerResult(dst, True)
+
+    def stop(stage, done, total):
+        if stage == "layer" and done == 1:
+            raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        export_job(job, store.batch_files(job), {}, tmp_path / "out", engine=Ok(),
+                   add_layer=layer, progress=stop)
+    assert len(begun) <= 2
+    assert not list((tmp_path / "out").glob("**/*.gecici"))
 
 
 def test_missing_engine_stops_before_anything_is_written(tmp_path):
@@ -215,7 +304,7 @@ def _recording(seen, withheld=()):
     return layer
 
 
-def test_sensitive_area_goes_to_the_layer_and_a_missing_label_is_a_check(tmp_path):
+def test_sensitive_area_goes_to_the_layer_and_a_missing_label_is_a_check(tmp_path, in_turn):
     store, job = _sensitive_job(tmp_path)
     seen = []
     result = export_job(job, store.batch_files(job), {"t1": sensitive_template()},
@@ -234,7 +323,7 @@ def test_sensitive_area_goes_to_the_layer_and_a_missing_label_is_a_check(tmp_pat
         str(cell.value) for row in sheet.iter_rows(min_row=3) for cell in row)
 
 
-def test_a_failed_look_for_the_label_withholds_the_page(tmp_path):
+def test_a_failed_look_for_the_label_withholds_the_page(tmp_path, in_turn):
     store, job = _sensitive_job(tmp_path)
     seen = []
     result = export_job(job, store.batch_files(job), {"t1": sensitive_template()},

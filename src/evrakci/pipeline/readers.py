@@ -11,12 +11,15 @@ from __future__ import annotations
 import ctypes
 import os
 import sys
+import threading
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import CancelledError, ThreadPoolExecutor
+from contextlib import contextmanager
 from typing import TypeVar
 
-__all__ = ["ask_for_full_speed", "default_workers", "free_memory_mb", "in_order", "processors"]
+__all__ = ["Places", "ask_for_full_speed", "default_workers", "free_memory_mb", "in_order",
+           "processors"]
 
 READER_MB = 250  # one Tesseract process (90 MB on a dense page), its page images, and room
 SPARE_MB = 1024  # left for the window, the system and other programs
@@ -92,6 +95,32 @@ def default_workers() -> int:
     if free is not None:
         workers = min(workers, max(1, (free - SPARE_MB) // READER_MB))
     return workers
+
+
+class Places:
+    """How many pages several documents may be worked on at once, together. Each document
+    takes a place per page, at most all: small ones fill the computer together, a big one has
+    it alone."""
+
+    def __init__(self, count: int) -> None:
+        self._count = self._free = count
+        self._changed = threading.Condition()
+
+    @contextmanager
+    def take(self, wanted: int, should_stop: Callable[[], bool]) -> Iterator[int]:
+        """The places given, once they are free; CancelledError when `should_stop` says so."""
+        places = max(1, min(wanted, self._count))
+        with self._changed:
+            self._changed.wait_for(lambda: should_stop() or self._free >= places)
+            if should_stop():
+                raise CancelledError
+            self._free -= places
+        try:
+            yield places
+        finally:
+            with self._changed:
+                self._free += places
+                self._changed.notify_all()
 
 
 def in_order(items: Iterable[Item], read: Callable[[Item], Result], workers: int,

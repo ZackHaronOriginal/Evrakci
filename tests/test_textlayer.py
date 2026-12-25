@@ -130,12 +130,111 @@ def test_fresh_data_folder_end_to_end(tmp_path):
 def test_prefix_restored(monkeypatch, tmp_path):
     import os
 
-    from evrakci.pipeline.ocr.textlayer import _tessdata_prefix
+    from evrakci.pipeline.ocr.textlayer import _ENVIRONMENT
 
     monkeypatch.delenv("TESSDATA_PREFIX", raising=False)
-    with _tessdata_prefix(tmp_path):
+    with _ENVIRONMENT.use(tmp_path):
+        with _ENVIRONMENT.use(tmp_path):  # a second document at the same time
+            pass
         assert os.environ["TESSDATA_PREFIX"] == str(tmp_path)
     assert "TESSDATA_PREFIX" not in os.environ
+
+
+def test_other_language_data_waits_for_the_running_call(monkeypatch, tmp_path):
+    import os
+    import threading
+
+    from evrakci.pipeline.ocr.textlayer import _ENVIRONMENT
+
+    monkeypatch.delenv("TESSDATA_PREFIX", raising=False)
+    seen = []
+
+    def other():
+        with _ENVIRONMENT.use(tmp_path / "b"):
+            seen.append(os.environ["TESSDATA_PREFIX"])
+
+    thread = threading.Thread(target=other)
+    with _ENVIRONMENT.use(tmp_path / "a"):
+        thread.start()
+        thread.join(0.2)
+        assert thread.is_alive() and not seen
+        assert os.environ["TESSDATA_PREFIX"] == str(tmp_path / "a")
+    thread.join(5)
+    assert seen == [str(tmp_path / "b")] and "TESSDATA_PREFIX" not in os.environ
+
+
+def test_page_pictures_are_kept_unpacked_with_the_same_pixels(tmp_path):
+    """OCRmyPDF's own names are replaced: a new version that renames them must be noticed."""
+    import inspect
+
+    from ocrmypdf import _pipeline
+    from ocrmypdf._pipelines import ocr as pipeline
+    from ocrmypdf.builtin_plugins import pypdfium as rasterizer
+    from PIL import Image
+
+    from evrakci.pipeline.ocr import layer_plugin
+
+    assert rasterizer._pdfium_lock is layer_plugin.PDFIUM_LOCK
+    source = inspect.getsource(rasterizer.rasterize_pdf_page)
+    assert "_save_image(" in source and "_pdfium_lock" in source
+    source = inspect.getsource(pipeline)
+    assert " postprocess(" in source and " report_output_pdf(" in source
+    source = inspect.getsource(_pipeline.finish_output_pdf)
+    for name in ("try_speculative_pdfa", "_final_speculative_pdfa_passes"):
+        assert f"{name}(" in source and hasattr(getattr(_pipeline, name), "__wrapped__")
+    for mode in ("L", "RGB", "1", "P"):
+        image = Image.effect_noise((300, 200), 60).convert(mode)
+        image.info["dpi"] = (300.0, 300.0)
+        rasterizer._save_image(image, tmp_path / "a.png", "PNG")
+        with Image.open(tmp_path / "a.png") as saved:
+            assert saved.mode == mode and saved.tobytes() == image.tobytes()
+            assert round(saved.info["dpi"][0]) == 300
+
+
+def test_a_warning_elsewhere_does_not_cost_a_file_its_pdfa(monkeypatch):
+    from ocrmypdf.exceptions import PdfaConversionFailedError
+
+    from evrakci.pipeline.ocr.layer_plugin import _twice
+
+    answers = iter([PdfaConversionFailedError("a warning"), True])
+
+    def check():
+        answer = next(answers)
+        if answer is True:
+            return answer
+        raise answer
+
+    assert _twice(check)() is True
+    answers = iter([PdfaConversionFailedError("a"), PdfaConversionFailedError("b")])
+    with pytest.raises(PdfaConversionFailedError, match="b"):
+        _twice(check)()
+
+
+@needs_tesseract
+@pytest.mark.parametrize("answer", ["page", None])
+def test_the_loaded_tesseract_reads_the_page_or_leaves_it_to_a_new_one(
+        tmp_path, monkeypatch, answer):
+    from evrakci.pipeline.ocr import layer_plugin
+
+    page = (b"  <div class='ocr_page' id='page_1' title='bbox 0 0 2480 3508; ppageno 0'>\n"
+            b"   <div class='ocr_carea' id='b' title='bbox 100 100 900 160'>\n"
+            b"    <p class='ocr_par' id='p' lang='tur' title='bbox 100 100 900 160'>\n"
+            b"     <span class='ocr_line' id='l' title='bbox 100 100 900 160; baseline 0 0; "
+            b"x_size 60'><span class='ocrx_word' id='w' title='bbox 100 100 900 160; "
+            b"x_wconf 90'>Yuklenen</span></span>\n    </p>\n   </div>\n  </div>\n"
+) if answer else None
+    asked = []
+
+    def read(command, image, psm, timeout, options, form, dpi):
+        asked.append((command[1], image.mode, psm, form, dpi))
+        return page
+
+    monkeypatch.setattr(layer_plugin, "reader_beside", lambda program: program)
+    monkeypatch.setattr(layer_plugin._LOADED, "read", read)
+    out = tmp_path / "o.pdf"
+    result = add_text_layer(scan(tmp_path), out)
+    assert result.pdfa and asked and asked[0][0] == "tur" and asked[0][2:] == (3, "hocr", 100)
+    assert ("Yuklenen" if answer else "Örnek") in page_text(out, 0)
 
 
 @needs_tesseract

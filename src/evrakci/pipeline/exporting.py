@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import math
 import os
+import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -31,7 +32,13 @@ from evrakci.pipeline.index import write_index
 from evrakci.pipeline.job import Job, LastExport, job_state
 from evrakci.pipeline.naming import fit_names, unique_names
 from evrakci.pipeline.ocr.engine import EngineUnavailable
-from evrakci.pipeline.ocr.textlayer import add_text_layer, strip_text, text_in_areas
+from evrakci.pipeline.ocr.textlayer import (
+    TextLayerResult,
+    add_text_layer,
+    strip_text,
+    text_in_areas,
+)
+from evrakci.pipeline.readers import Places, default_workers, in_order
 from evrakci.pipeline.render import PageRenderer
 from evrakci.pipeline.templates.label_lists import lists_of
 from evrakci.pipeline.templates.model import Template
@@ -199,52 +206,74 @@ def export_job(
         ) from None
     result = ExportResult(items, paths, with_layer=with_layer and bool(paths))
     if with_layer and paths:
-        for number, (path, item) in enumerate(zip(paths, items, strict=True), start=1):
-            report("layer", number - 1, len(paths))
-            # The original stays in place until the layered copy is complete.
-            layered = path.with_name(path.name + ".gecici")
+        workers = default_workers()
+        # Twice as many pages as are worked on at once: while one document is put together,
+        # the pages of the next are read (the text layer keeps its own limit on the pages).
+        places, stopping = Places(2 * workers), threading.Event()
+        # The original stays in place until the layered copy is complete.
+        copies = [path.with_name(path.name + ".gecici") for path in paths]
+
+        def layer_copy(number: int) -> tuple[TextLayerResult | Exception, dict]:
+            path, item = paths[number], items[number]
+            blank = {}
             try:
-                blank = _sensitive_areas(job, item, templates, path, engine, *sensitive[number - 1])
+                with places.take(len(item.document.page_ids), stopping.is_set) as jobs:
+                    blank = _sensitive_areas(job, item, templates, path, engine,
+                                             *sensitive[number])
+                    options = {"blank": blank} if blank else {}
+                    return add_layer(path, copies[number], tessdata=tessdata, jobs=jobs,
+                                     **options), blank
+            except (EngineUnavailable, OSError) as error:
+                return error, blank  # told in its turn, after the documents before it
+
+        layers = in_order(range(len(paths)), layer_copy, workers)
+        try:
+            for number, (path, item) in enumerate(zip(paths, items, strict=True), start=1):
+                report("layer", number - 1, len(paths))
+                layer, blank = next(layers)
                 missing = sorted(index for index, boxes in blank.items() if boxes is None)
                 if missing:
                     item.checks.append(pages_check(CHECK_SENSITIVE_MISSING, missing))
-                if blank:
-                    layer = add_layer(path, layered, tessdata=tessdata, blank=blank)
-                else:
-                    layer = add_layer(path, layered, tessdata=tessdata)
-                os.replace(layered, path)
-            except (EngineUnavailable, OSError) as error:
-                why = disk_message(error, out_dir) if isinstance(error, OSError) else str(error)
-                done = ", ".join(p.name for p in paths[: number - 1]) or "yok"
-                for later in items[number - 1:]:
-                    later.checks.append(CHECK_NO_LAYER)
-                index_note = _write_index_quietly(items, job, out_dir, exported_at, result)
-                raise ExportError(
-                    f"{path.name}: {why.rstrip('.')}. Tüm belgeler yazıldı; "
-                    f"metin katmanı eklenenler: {done}."
-                    f" {index_note}"
-                ) from None
-            finally:
-                layered.unlink(missing_ok=True)
-            try:  # the areas read back from the final file must hold no character
-                left = text_in_areas(path, blank) if blank else []
-                if left:
-                    strip_text(path, left)
-            except Exception:  # noqa: BLE001 - the file may hold the sensitive text
-                _drop_unsafe(path, item)
-                for later in items[number:]:
-                    later.checks.append(CHECK_NO_LAYER)
-                index_note = _write_index_quietly(items, job, out_dir, exported_at, result)
-                raise ExportError(
-                    f"{path.name}: hassas alan metinden çıkarılamadı; dosya silindi; "
-                    f"{index_note}") from None
-            withheld = {*layer.withheld, *left}
-            if withheld:
-                item.checks.append(pages_check(CHECK_NO_LAYER, withheld))
-            item.pdfa = layer.pdfa
-            if not layer.pdfa and layer.note:
-                item.pdfa_note = layer.note
-            result.notes[path] = (layer.pdfa, layer.note)
+                try:
+                    if isinstance(layer, Exception):
+                        raise layer
+                    os.replace(copies[number - 1], path)
+                except (EngineUnavailable, OSError) as error:
+                    why = (disk_message(error, out_dir) if isinstance(error, OSError)
+                           else str(error))
+                    done = ", ".join(p.name for p in paths[: number - 1]) or "yok"
+                    for later in items[number - 1:]:
+                        later.checks.append(CHECK_NO_LAYER)
+                    index_note = _write_index_quietly(items, job, out_dir, exported_at, result)
+                    raise ExportError(
+                        f"{path.name}: {why.rstrip('.')}. Tüm belgeler yazıldı; "
+                        f"metin katmanı eklenenler: {done}."
+                        f" {index_note}"
+                    ) from None
+                try:  # the areas read back from the final file must hold no character
+                    left = text_in_areas(path, blank) if blank else []
+                    if left:
+                        strip_text(path, left)
+                except Exception:  # noqa: BLE001 - the file may hold the sensitive text
+                    _drop_unsafe(path, item)
+                    for later in items[number:]:
+                        later.checks.append(CHECK_NO_LAYER)
+                    index_note = _write_index_quietly(items, job, out_dir, exported_at, result)
+                    raise ExportError(
+                        f"{path.name}: hassas alan metinden çıkarılamadı; dosya silindi; "
+                        f"{index_note}") from None
+                withheld = {*layer.withheld, *left}
+                if withheld:
+                    item.checks.append(pages_check(CHECK_NO_LAYER, withheld))
+                item.pdfa = layer.pdfa
+                if not layer.pdfa and layer.note:
+                    item.pdfa_note = layer.note
+                result.notes[path] = (layer.pdfa, layer.note)
+        finally:
+            stopping.set()  # documents still waiting for a place are not begun
+            layers.close()
+            for copy in copies:
+                copy.unlink(missing_ok=True)
         report("layer", len(paths), len(paths))
     if paths:
         try:

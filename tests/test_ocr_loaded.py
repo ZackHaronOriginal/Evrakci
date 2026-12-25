@@ -17,7 +17,8 @@ FAKE = """\
     import sys
     count = 0
     while line := sys.stdin.buffer.readline():
-        psm, width, height, channels = map(int, line.split())
+        form = line.split()[0].decode()
+        psm, dpi, width, height, channels = map(int, line.split()[1:])
         data = sys.stdin.buffer.read(width * height * channels)
         count += 1
         if psm == 9:
@@ -26,6 +27,8 @@ FAKE = """\
             print("failed", flush=True)
             continue
         table = f"{count} {psm} {width}x{height} {data[0]}".encode()
+        if form != "tsv" or dpi != 300:
+            table += f" {form} {dpi}".encode()
         sys.stdout.buffer.write(b"ok %d\\n" % len(table) + table)
         sys.stdout.buffer.flush()
 """
@@ -50,6 +53,15 @@ def test_one_program_reads_page_after_page(fake):
     assert fake() == b"1 6 30x20 7"
     assert fake(Image.new("RGB", (3, 2), (5, 6, 7)), 3) == b"2 3 3x2 5"
     assert len(fake.readers._free) == 1
+
+
+def test_a_page_can_be_asked_for_as_hocr(tmp_path):
+    script = tmp_path / "reader.py"
+    script.write_text(textwrap.dedent(FAKE), encoding="utf-8")
+    readers = LoadedReaders()
+    command = [sys.executable, str(script)]
+    assert readers.read(command, PAGE, 3, 60, {}, "hocr", 200) == b"1 3 30x20 7 hocr 200"
+    loaded._close_all(readers._free)
 
 
 def test_pages_read_at_once_have_a_program_each(fake):

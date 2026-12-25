@@ -56,7 +56,7 @@ def test_temp_folder_and_environment_are_restored_even_after_an_error(tmp_path, 
     (tmp_path / "gecici-calisma").mkdir()
     before = {n: os.environ.get(n) for n in ("PATH", "TEMP", "TMP", "TESSDATA_PREFIX")}
     with pytest.raises(RuntimeError):
-        with textlayer._tessdata_prefix(None):
+        with textlayer._ENVIRONMENT.use(None):
             assert os.environ["TEMP"] == str(tmp_path / "gecici-calisma")
             raise RuntimeError("OCR durdu")
     assert {n: os.environ.get(n) for n in before} == before

@@ -124,7 +124,8 @@ def test_system_tessdata_ignores_prefix(tmp_path, monkeypatch):
     assert system_tessdata() == real
 
 
-def test_ascii_safe_folder_rules(tmp_path):
+def test_ascii_safe_folder_rules(tmp_path, monkeypatch):
+    from evrakci.pipeline.ocr import tesseract
     from evrakci.pipeline.ocr.tesseract import ascii_safe_dir
 
     plain = tmp_path / "veri"
@@ -134,11 +135,29 @@ def test_ascii_safe_folder_rules(tmp_path):
     turkish.mkdir()
     (turkish / "tur.traineddata").write_bytes(b"x")
     assert ascii_safe_dir(turkish, windows=False) == turkish  # only Windows needs this
-    short = tmp_path / "SUKRU~1"
-    assert ascii_safe_dir(turkish, windows=True, short_path=lambda p: short) == short
     copy_root = tmp_path / "ProgramData"
-    copied = ascii_safe_dir(turkish, windows=True, short_path=lambda p: p, copy_root=copy_root)
+    copied = ascii_safe_dir(turkish, windows=True, copy_root=copy_root)
     assert str(copied).isascii() and (copied / "tur.traineddata").read_bytes() == b"x"
+    # a short name does not do: Tesseract writes it out in full
+    short = tmp_path / "SUKRU~1"
+    short.mkdir()
+    (short / "tur.traineddata").write_bytes(b"x")
+    monkeypatch.setattr(tesseract, "_full_path", lambda path: turkish)
+    assert ascii_safe_dir(short, windows=True, copy_root=copy_root) == copied
+
+
+def test_a_data_copy_goes_where_the_full_path_is_ascii(tmp_path, monkeypatch):
+    from evrakci.pipeline.ocr.tesseract import ascii_safe_dir
+
+    monkeypatch.delenv("EVRAKCI_ASCII_KOK", raising=False)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "Şükrü" / "Local"))
+    monkeypatch.setenv("ProgramData", str(tmp_path / "pd"))
+    folder = tmp_path / "Şükrü" / "tessdata"
+    folder.mkdir(parents=True)
+    (folder / "tur.traineddata").write_bytes(b"x")
+    copied = ascii_safe_dir(folder, windows=True)
+    assert copied.is_relative_to(tmp_path / "pd")
+    assert (copied / "tur.traineddata").read_bytes() == b"x"
 
 
 def test_iss_installs_to_ascii_folder():
@@ -159,12 +178,12 @@ def test_ascii_copy_is_atomic_and_follows_content(tmp_path):
     (source / "tur.traineddata").write_bytes(b"one")
     root = tmp_path / "kok"
     (root / "tessdata-yarim.tmp").mkdir(parents=True)  # a copy that was cut off earlier
-    first = ascii_safe_dir(source, windows=True, short_path=lambda p: p, copy_root=root)
+    first = ascii_safe_dir(source, windows=True, copy_root=root)
     assert (first / "tur.traineddata").read_bytes() == b"one"
-    assert ascii_safe_dir(source, windows=True, short_path=lambda p: p, copy_root=root) == first
+    assert ascii_safe_dir(source, windows=True, copy_root=root) == first
     (tmp_path / "indirilen").write_bytes(b"two")  # data downloaded again, put in place
     os.replace(tmp_path / "indirilen", source / "tur.traineddata")
-    second = ascii_safe_dir(source, windows=True, short_path=lambda p: p, copy_root=root)
+    second = ascii_safe_dir(source, windows=True, copy_root=root)
     assert second != first and (second / "tur.traineddata").read_bytes() == b"two"
     assert not any(
         p.name.endswith(".tmp") and p != root / "tessdata-yarim.tmp" for p in root.iterdir()

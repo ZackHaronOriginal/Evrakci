@@ -47,7 +47,7 @@ def test_a_tampered_ascii_copy_is_not_reused(tmp_path):
     planted = root / f"tessdata-{digest}"
     planted.mkdir(parents=True)
     (planted / "tur.traineddata").write_bytes(b"fake")
-    result = ascii_safe_dir(source, windows=True, short_path=lambda p: p, copy_root=root)
+    result = ascii_safe_dir(source, windows=True, copy_root=root)
     assert (result / "tur.traineddata").read_bytes() == b"real data"
 
 

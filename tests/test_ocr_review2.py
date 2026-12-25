@@ -68,21 +68,19 @@ def test_temp_folder_and_environment_are_restored_even_after_an_error(tmp_path, 
 def test_an_undeletable_planted_copy_is_never_used(tmp_path, monkeypatch):
     source = data_folder(tmp_path / "Şükrü")
     root = tmp_path / "kok"
-    first = tesseract.ascii_safe_dir(source, windows=True, short_path=lambda p: p,
-                                     copy_root=root)
+    first = tesseract.ascii_safe_dir(source, windows=True, copy_root=root)
     (first / "configs" / "hocr").write_text("tessedit_char_blacklist ş")  # planted config
     monkeypatch.setattr(tesseract.shutil, "rmtree", lambda *a, **k: None)  # cannot delete
-    chosen = tesseract.ascii_safe_dir(source, windows=True, short_path=lambda p: p,
-                                      copy_root=root)
+    chosen = tesseract.ascii_safe_dir(source, windows=True, copy_root=root)
     assert (chosen / "configs" / "hocr").read_text() == "hocr 1"
 
 
 def test_old_copies_are_pruned(tmp_path):
     root = tmp_path / "kok"
     old = tesseract.ascii_safe_dir(data_folder(tmp_path / "Ş1", b"eski"), windows=True,
-                                   short_path=lambda p: p, copy_root=root)
+                                   copy_root=root)
     new = tesseract.ascii_safe_dir(data_folder(tmp_path / "Ş2", b"yeni"), windows=True,
-                                   short_path=lambda p: p, copy_root=root)
+                                   copy_root=root)
     assert new.is_dir() and not old.exists()
 
 

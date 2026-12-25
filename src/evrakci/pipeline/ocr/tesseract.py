@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 import uuid
 from dataclasses import dataclass
@@ -143,6 +144,14 @@ def _windows_short_path(path: Path) -> Path:
     return path
 
 
+_COPYING = threading.Lock()  # readers that start together share one copy
+
+
+def _full_path(path: Path) -> Path:
+    """The path with its short names and links written out."""
+    return Path(os.path.realpath(path))
+
+
 def _tree_digest(folder: Path) -> str | None:
     """One hash over every file in a folder (names and contents), or None if it is empty."""
     folder = Path(folder)
@@ -173,23 +182,27 @@ def _prune_copies(root: Path, keep: str) -> None:
 def ascii_safe_dir(
     folder: Path,
     windows: bool | None = None,
-    short_path=None,
     copy_root: Path | None = None,
 ) -> Path:
-    """A path to `folder` that Windows Tesseract can open.
+    """A path to the data folder `folder` that Windows Tesseract can open.
 
     Tesseract on Windows fails on data folders with non-ASCII letters (C:\\Users\\Şükrü\\...).
-    Try the short 8.3 path; if that is still not ASCII, use a copy under an ASCII folder.
-    A copy is used only when every file in it matches the original.
+    A short 8.3 path does not help: since 5.5.6 Tesseract writes it out in full again. Such a
+    folder is copied to one whose full path is ASCII. A copy is used only when every file in it
+    matches the original.
     """
     folder = Path(folder)
     windows = os.name == "nt" if windows is None else windows
-    if not windows or str(folder).isascii():
+    if not windows:
         return folder
-    short = (short_path or _windows_short_path)(folder)
-    if str(short).isascii():
-        return short
-    root = copy_root or ascii_copy_root()
+    full = _full_path(folder)
+    if str(full).isascii():
+        return folder if str(folder).isascii() else full
+    with _COPYING:
+        return _ascii_copy(folder, copy_root or ascii_copy_root(windows, _full_path))
+
+
+def _ascii_copy(folder: Path, root: Path) -> Path:
     digest = _tree_digest(folder) or hashlib.sha256(str(folder).encode("utf-8")).hexdigest()
     name = f"tessdata-{digest[:12]}"  # named after the data itself
     target = root / name
@@ -228,9 +241,10 @@ def ascii_copy_root(windows: bool | None = None, short_path=None) -> Path:
     """Where ASCII-path copies and temp folders go: EVRAKCI_ASCII_KOK, or a folder of this
     user's own.
 
-    First the user's own local app folder, through its short 8.3 path. Only when that is not
-    ASCII, a private folder under ProgramData (an ASCII path): its random name is kept in the
-    user's own profile, so no other user can guess it or create it in advance.
+    First the user's own local app folder, through its short 8.3 path (or what `short_path`
+    makes of it). Only when that is not ASCII, a private folder under ProgramData (an ASCII
+    path): its random name is kept in the user's own profile, so no other user can guess it or
+    create it in advance.
     """
     configured = os.environ.get("EVRAKCI_ASCII_KOK")
     if configured:

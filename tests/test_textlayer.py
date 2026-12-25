@@ -1,3 +1,5 @@
+import os
+
 import ocrmypdf
 import pikepdf
 import pytest
@@ -127,6 +129,38 @@ def test_fresh_data_folder_end_to_end(tmp_path):
     assert result.pdfa and "Örnek" in page_text(out, 0)
 
 
+@needs_tesseract
+def test_no_page_picture_stays_in_the_temp_folder(tmp_path, monkeypatch):
+    import tempfile
+
+    temp = tmp_path / "gecici"
+    temp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
+    for name in ("TEMP", "TMP", "TMPDIR"):
+        monkeypatch.setenv(name, str(temp))
+    add_text_layer(scan(tmp_path), tmp_path / "o.pdf")
+    assert not list(temp.rglob("*"))
+
+
+@needs_tesseract
+@pytest.mark.skipif(os.name != "nt", reason="Windows' short names and code pages")
+def test_reads_for_a_windows_user_with_turkish_letters_in_the_name(tmp_path, monkeypatch):
+    import shutil
+
+    from evrakci.pipeline.ocr.tesseract import TessData, TesseractEngine, system_tessdata
+
+    monkeypatch.delenv("EVRAKCI_ASCII_KOK", raising=False)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "Şükrü" / "Local"))
+    monkeypatch.setenv("ProgramData", str(tmp_path / "pd"))
+    folder = tmp_path / "Şükrü" / "Programs" / "tessdata"
+    shutil.copytree(system_tessdata(), folder)
+    engine = TesseractEngine("tur", folder)
+    assert "Örnek" in engine.read_region(render_line("Örnek Kayıt", 30)).text
+    out = tmp_path / "o.pdf"
+    add_text_layer(scan(tmp_path), out, tessdata=TessData("tur", folder))
+    assert "Örnek" in page_text(out, 0)
+
+
 def test_prefix_restored(monkeypatch, tmp_path):
     import os
 
@@ -185,8 +219,9 @@ def test_page_pictures_are_kept_unpacked_with_the_same_pixels(tmp_path):
     for mode in ("L", "RGB", "1", "P"):
         image = Image.effect_noise((300, 200), 60).convert(mode)
         image.info["dpi"] = (300.0, 300.0)
-        rasterizer._save_image(image, tmp_path / "a.png", "PNG")
-        with Image.open(tmp_path / "a.png") as saved:
+        picture = tmp_path / f"{mode}.png"  # Windows does not write over an open TIFF
+        rasterizer._save_image(image, picture, "PNG")
+        with Image.open(picture) as saved:
             assert saved.mode == mode and saved.tobytes() == image.tobytes()
             assert round(saved.info["dpi"][0]) == 300
 

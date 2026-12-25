@@ -38,17 +38,40 @@ def test_results_come_in_the_order_of_the_items(workers):
 
 @pytest.mark.parametrize("workers", [1, 4])
 def test_a_stop_begins_nothing_new_and_keeps_what_was_begun(workers):
+    for _ in range(20):  # the threads take turns differently each time
+        begun, late, stop = [], [], threading.Event()
+
+        def read(n, begun=begun, late=late, stop=stop):
+            if stop.is_set():
+                late.append(n)  # it had begun, or one after it had, just before the stop
+            begun.append(n)
+            if n == 5:
+                stop.set()
+            time.sleep(0.001)
+            return n
+
+        got = list(in_order(range(100), read, workers, stop.is_set))
+        assert got == sorted(begun) == list(range(len(got)))
+        assert 6 <= len(got) < 100 and len(late) < workers
+
+
+def test_a_stop_while_the_caller_is_busy_begins_nothing_new():
     begun, stop = [], threading.Event()
 
     def read(n):
         begun.append(n)
-        if n == 5:
-            stop.set()
-        time.sleep(0.005)
+        if n:
+            stop.wait(5)
         return n
 
-    got = list(in_order(range(100), read, workers, stop.is_set))
-    assert got == sorted(begun) and 6 <= len(got) <= 6 + workers
+    outcomes = in_order(range(100), read, 2, stop.is_set)
+    assert next(outcomes) == 0  # the caller now has it, and items 1 and 2 are being read
+    while len(begun) < 3:
+        time.sleep(0.001)
+    stop.set()
+    time.sleep(0.05)
+    assert sorted(begun) == [0, 1, 2]
+    assert list(outcomes) == [1, 2]
 
 
 def test_an_error_comes_in_its_turn_and_leaves_no_reader_running():

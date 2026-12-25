@@ -128,8 +128,9 @@ def in_order(items: Iterable[Item], read: Callable[[Item], Result], workers: int
     """`read(item)` of every item, `workers` at once, given back in the order of the items.
 
     After `should_stop` says so no new item is begun; the results of those already begun still
-    come. An error of `read` is raised in its turn. When the caller stops asking (or an error
-    goes up), what is running is waited for and dropped."""
+    come, without a gap: an item before one that has begun is read too. An error of `read` is
+    raised in its turn. When the caller stops asking (or an error goes up), what is running is
+    waited for and dropped. Readers ask `should_stop` too, so it must be safe in any thread."""
     def stopped() -> bool:
         return should_stop is not None and should_stop()
 
@@ -140,19 +141,29 @@ def in_order(items: Iterable[Item], read: Callable[[Item], Result], workers: int
             yield read(item)
         return
     ask_for_full_speed()
-    waiting = iter(items)
+    gate = threading.Lock()
+    begun = 0  # every item before this number has begun, or will
+    ended = False
+
+    def read_unless_stopped(number: int, item: Item) -> Result:
+        nonlocal begun, ended
+        with gate:
+            if number >= begun:
+                ended = ended or stopped()
+                if ended:
+                    raise CancelledError
+                begun = number + 1
+        return read(item)
+
+    waiting = enumerate(items)
     pending: deque = deque()
     pool = ThreadPoolExecutor(workers)
     try:
         while True:
-            if stopped():
-                for future in pending:
-                    future.cancel()  # does nothing to one that has begun
-                waiting = iter(())
             # twice as many as run, so a slow first page does not leave the others idle
-            while len(pending) < 2 * workers:
+            while len(pending) < 2 * workers and not stopped():
                 try:
-                    pending.append(pool.submit(read, next(waiting)))
+                    pending.append(pool.submit(read_unless_stopped, *next(waiting)))
                 except StopIteration:
                     break
             if not pending:
